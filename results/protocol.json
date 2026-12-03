@@ -1,0 +1,48 @@
+{
+  "version": "v2",
+  "changes_vs_v1": [
+    "gap rule: only gaps >= GAP_MIN_HOURS are excluded (daily 1h break allowed)",
+    "dynamic cost = bar spread x POINT + fixed slippage (long: entry bar, short: exit bar)",
+    "resample keeps only complete bars (M15: 3 sub-bars, H1: 12 sub-bars)",
+    "added HourLookup baseline, min-trades sensitivity (20/50/100), block-bootstrap CI for all configs"
+  ],
+  "gap_min_hours": 3.0,
+  "point": 0.001,
+  "slippage": 0.05,
+  "tfs": [
+    "M5",
+    "M15",
+    "H1"
+  ],
+  "horizons": [
+    6,
+    12,
+    24
+  ],
+  "rmin_grid": [
+    0.0,
+    3.0,
+    5.0,
+    8.0
+  ],
+  "thr_grid": [
+    0.4,
+    0.45,
+    0.5,
+    0.55,
+    0.6,
+    0.65
+  ],
+  "min_trades_sel": 20,
+  "cost": "dynamic",
+  "split": [
+    0.7,
+    0.15
+  ],
+  "selection_rule": "max t-stat of net pnl/trade on validation; test reported once",
+  "seeds": {
+    "model": 42,
+    "perm": 7,
+    "boot": 1
+  }
+}
