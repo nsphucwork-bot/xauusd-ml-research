@@ -8,6 +8,7 @@ VAL_FRAC = 0.15
 # backtest
 SPREAD_PRICE = 0.25           # fixed spread in USD/oz, used only by train.py
 SLIPPAGE_ROUND_TRIP = 0.05    # USD/oz, charged once per completed trade
+SLIPPAGE_SENSITIVITY = 0.10   # alternative slippage reported next to the main result
 SL_ATR = 1.0                  # stop distance = SL_ATR x ATR
 TP_ATR = 1.0                  # target distance = TP_ATR x ATR
 THR_GRID = [0.40, 0.45, 0.50, 0.55, 0.60, 0.65]   # probability thresholds tried on validation

@@ -24,7 +24,7 @@ def evaluate(model, df, va, te):
     thr, rmin, fallback = ex.select_params(probs["val"], va, df, None)
     row = {"thr": thr, "rmin": rmin, "fallback": fallback}
     for split, ds in (("val", va), ("test", te)):
-        trades = ex.run_backtest(df, ex.frame(ds, ex.make_signal(probs[split], ds, thr, rmin, None)), None)
+        trades = ex.run_backtest(df, ex.frame(ds, ex.make_signal(probs[split], ds, thr, rmin)), None)
         auc_vol, auc_dir = ex.aucs(probs[split], (ds["label"] + 1).astype(int).values)
         row.update({f"{split}_trades": len(trades),
                     f"{split}_net_per_trade": trades["pnl"].mean() if len(trades) else np.nan,

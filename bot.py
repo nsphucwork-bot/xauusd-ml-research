@@ -22,7 +22,7 @@ import risk
 from clean import STEP_MIN
 from data import TF_MAP
 from live import SIGNAL_TEXT, append_log, compute_latest, last_logged_time, market_is_open
-from signals import load_bundle
+from signals import apply_settings, load_bundle, signal_log_path
 
 TRADE_LOG = config.LOG_DIR / "trades.csv"
 TRADE_COLS = ["time_utc", "bar_time_utc", "signal", "action", "reason", "price", "sl", "tp",
@@ -131,6 +131,8 @@ def main() -> None:
     args = ap.parse_args()
 
     model, meta = load_bundle()
+    apply_settings(meta)
+    log_path = signal_log_path(meta)
     connector.connect()
     connector.ensure_symbol(config.SYMBOL)
     acc = executor.assert_demo()
@@ -141,7 +143,8 @@ def main() -> None:
         print(f"Previous state: last processed bar {prev['last_bar']} ({prev.get('last_action')})")
     mode = "SENDING DEMO ORDERS" if args.send else "DRY-RUN (no orders)"
     print(f"BOT {config.SYMBOL} {config.TIMEFRAME} | demo account {acc.login} | mode: {mode}")
-    print(f"Threshold={meta['thr']} | max positions {params.MAX_OPEN_POSITIONS} | daily loss limit {params.MAX_DAILY_LOSS_USD} USD | "
+    print(meta["note"])
+    print(f"Threshold={meta['thr']} rmin={meta['rmin']} horizon={params.HORIZON_BARS} | max positions {params.MAX_OPEN_POSITIONS} | daily loss limit {params.MAX_DAILY_LOSS_USD} USD | "
           f"emergency stop: create {params.KILL_FILE}")
 
     last_seen, errors, n_done, warned_closed = None, 0, 0, False
@@ -167,11 +170,14 @@ def main() -> None:
                     raise RuntimeError(f"copy_rates failed: {mt5.last_error()}")
                 closed_time = int(r[0]["time"])
                 if closed_time != last_seen:
-                    last_seen = closed_time
-                    res = compute_latest(model, meta, config.SYMBOL, tf)
-                    if last_logged_time() != pd.Timestamp(res["bar_time_utc"]):
+                    res = compute_latest(model, meta, config.SYMBOL, closed_time)
+                    last_seen = closed_time                  # only after success, so failures are retried
+                    if res is None:
+                        print("Bar skipped: incomplete M5 sub-bars")
+                        continue
+                    if last_logged_time(log_path) != pd.Timestamp(res["bar_time_utc"]):
                         res["logged_at_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-                        append_log(res)
+                        append_log(log_path, res)
                     print(f"[{res['bar_time_utc']}] close={res['close']:.2f} "
                           f"P(sell/flat/buy)={res['p_short']:.2f}/{res['p_flat']:.2f}/{res['p_long']:.2f} "
                           f"=> {SIGNAL_TEXT[res['signal']]}")

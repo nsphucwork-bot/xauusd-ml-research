@@ -6,6 +6,8 @@ import config
 import params
 
 STEP_MIN = {"M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 60, "H4": 240, "D1": 1440}
+RULE = {"M15": "15min", "H1": "1h"}            # M5 is the raw data
+EXPECTED_BARS = {"M15": 3, "H1": 12}           # M5 bars required in a complete resampled bar
 
 
 def load_raw() -> pd.DataFrame:
@@ -16,14 +18,27 @@ def load_raw() -> pd.DataFrame:
     return pd.read_parquet(path)
 
 
-def clean(df: pd.DataFrame) -> pd.DataFrame:
-    """Return UTC, de-duplicated, valid closed bars with a gap_before flag."""
+def resample(raw: pd.DataFrame, tf: str) -> pd.DataFrame:
+    """Resample M5 bars to tf, keeping only bars with the full count of M5 sub-bars."""
+    if tf == "M5":
+        return raw
+    g = raw.set_index("time").resample(RULE[tf], label="left", closed="left")
+    out = pd.DataFrame({"open": g["open"].first(), "high": g["high"].max(), "low": g["low"].min(),
+                        "close": g["close"].last(), "tick_volume": g["tick_volume"].sum(),
+                        "spread": g["spread"].mean(), "real_volume": g["real_volume"].sum(),
+                        "bar_count": g["open"].count()})
+    out = out[out["bar_count"] == EXPECTED_BARS[tf]]
+    return out.drop(columns="bar_count").reset_index()
+
+
+def clean(df: pd.DataFrame, drop_forming: bool = True) -> pd.DataFrame:
+    """Return UTC, de-duplicated, valid bars with a gap_before flag; drop_forming removes the last bar."""
     n0 = len(df)
     df = df.copy()
     df["time"] = df["time"] - pd.Timedelta(hours=params.SERVER_UTC_OFFSET_HOURS)
     df = df.drop_duplicates("time").sort_values("time").reset_index(drop=True)
-    # the last bar is still forming
-    df = df.iloc[:-1]
+    if drop_forming:                  # the last downloaded bar is still forming
+        df = df.iloc[:-1]
     oc_max = df[["open", "close"]].max(axis=1)
     oc_min = df[["open", "close"]].min(axis=1)
     bad = ((df[["open", "high", "low", "close"]] <= 0).any(axis=1)

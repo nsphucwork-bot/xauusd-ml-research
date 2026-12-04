@@ -20,7 +20,9 @@
     "M15": 3,
     "H1": 12
   },
+  "execution": "bid_ask: buy at Ask, sell at Bid; short SL/TP/exit on Bid + bar spread; SL first",
   "cost": "dynamic",
+  "slippage_sensitivity": 0.1,
   "point": 0.001,
   "spread_floor_points": 0,
   "slippage_round_trip": 0.05,

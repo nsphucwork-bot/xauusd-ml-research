@@ -1,11 +1,14 @@
-"""Streamlit view of logs/signals.csv: streamlit run dashboard.py (run live.py in another terminal)."""
+"""Streamlit view of the exported model's signal log: streamlit run dashboard.py (run live.py in another terminal)."""
 import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
 import config
+from signals import apply_settings, load_bundle, signal_log_path
 
-LOG = config.LOG_DIR / "signals.csv"
+_, META = load_bundle()
+apply_settings(META)
+LOG = signal_log_path(META)
 NAMES = {1: "BUY (LONG)", -1: "SELL (SHORT)", 0: "FLAT"}
 
 st.set_page_config(page_title="XAUUSD signals", layout="wide")

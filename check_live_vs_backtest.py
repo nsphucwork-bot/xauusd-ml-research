@@ -1,46 +1,43 @@
 """Compare logged live signals with signals recomputed offline (needs MT5; tiny EMA differences are normal)."""
-import contextlib
-import io
-
 import MetaTrader5 as mt5
 import numpy as np
 import pandas as pd
 
 import config
 import connector
-from clean import clean
 from data import TF_MAP, to_df
 from features import build_features
-from signals import load_bundle, predict_probs, probs_to_signal
+from signals import apply_settings, live_bars, load_bundle, make_signal, predict_probs, signal_log_path
 
 
 def main() -> None:
     """Print signal agreement and the largest probability difference."""
-    log_path = config.LOG_DIR / "signals.csv"
-    if not log_path.exists():
-        raise SystemExit("logs/signals.csv not found. Run live.py first.")
-    log = pd.read_csv(log_path, parse_dates=["bar_time_utc"])
     model, meta = load_bundle()
+    apply_settings(meta)
+    log_path = signal_log_path(meta)
+    if not log_path.exists():
+        raise SystemExit(f"{log_path} not found. Run live.py first.")
+    log = pd.read_csv(log_path, parse_dates=["bar_time_utc"])
 
     connector.connect()
     try:
         connector.ensure_symbol(config.SYMBOL)
-        rates = mt5.copy_rates_from_pos(config.SYMBOL, TF_MAP[config.TIMEFRAME], 0, 4000)
+        rates = mt5.copy_rates_from_pos(config.SYMBOL, TF_MAP["M5"], 0, 50_000)
         if rates is None:
             raise SystemExit(f"Could not load bars: {mt5.last_error()}")
-        raw = to_df(rates)
+        m5 = to_df(rates)
     finally:
         connector.shutdown()
 
-    with contextlib.redirect_stdout(io.StringIO()):
-        df = clean(raw)
+    df = live_bars(m5, meta["timeframe"])
     feats = build_features(df)
     X = feats[meta["features"]].replace([np.inf, -np.inf], np.nan)
     ok = X.notna().all(axis=1)
     P = predict_probs(model, X[ok])
-    off = pd.DataFrame({"bar_time_utc": df.loc[ok, "time"].values,
+    ds = df.loc[ok].assign(atr=feats.loc[ok, "atr"])
+    off = pd.DataFrame({"bar_time_utc": ds["time"].values,
                         "p_long_off": P[:, 2], "p_short_off": P[:, 0],
-                        "signal_off": probs_to_signal(P, meta["thr"])})
+                        "signal_off": make_signal(P, ds, meta["thr"], meta["rmin"])})
     m = log.merge(off, on="bar_time_utc", how="inner")
     if m.empty:
         raise SystemExit("No bar appears in both the log and the downloaded data.")

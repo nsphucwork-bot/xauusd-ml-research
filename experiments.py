@@ -23,18 +23,16 @@ from sklearn.preprocessing import StandardScaler
 import config
 import params
 from backtest import metrics, run_backtest
-from clean import clean, load_raw
+from clean import EXPECTED_BARS, RULE, clean, load_raw, resample
 from ensemble import fit_ensemble
 from features import FEATURE_COLS, build_features
 from labels import make_labels
 from manifest import write_manifest
-from signals import predict_probs, probs_to_signal
+from signals import make_signal, predict_probs
 
 warnings.filterwarnings("ignore")
 
 RES_DIR = config.BASE_DIR / "results"
-RULE = {"M15": "15min", "H1": "1h"}            # M5 is the raw data
-EXPECTED_BARS = {"M15": 3, "H1": 12}           # M5 bars required in a complete resampled bar
 RMIN_GRID = [0.0, 3.0, 5.0, 8.0]               # trade only if SL/TP distance >= rmin x current cost
 COST_GRID = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5]
 MIN_TRADES_SEL = 20                            # minimum validation trades for a candidate
@@ -59,19 +57,6 @@ def settings(tf: str, horizon: int):
         yield k
     finally:
         config.TIMEFRAME, params.HORIZON_BARS, params.ATR_K, params.SL_ATR, params.TP_ATR = old
-
-
-def resample(raw: pd.DataFrame, tf: str) -> pd.DataFrame:
-    """Resample M5 bars to tf, keeping only bars with the full count of M5 sub-bars."""
-    if tf == "M5":
-        return raw
-    g = raw.set_index("time").resample(RULE[tf], label="left", closed="left")
-    out = pd.DataFrame({"open": g["open"].first(), "high": g["high"].max(), "low": g["low"].min(),
-                        "close": g["close"].last(), "tick_volume": g["tick_volume"].sum(),
-                        "spread": g["spread"].mean(), "real_volume": g["real_volume"].sum(),
-                        "bar_count": g["open"].count()})
-    out = out[out["bar_count"] == EXPECTED_BARS[tf]]
-    return out.drop(columns="bar_count").reset_index()
 
 
 def resample_report(raw: pd.DataFrame, tfs) -> None:
@@ -118,16 +103,6 @@ def frame(ds: pd.DataFrame, sig: np.ndarray) -> pd.DataFrame:
     return pd.DataFrame({"time": ds["time"].values, "signal": sig, "atr": ds["atr"].values})
 
 
-def make_signal(P: np.ndarray, ds: pd.DataFrame, thr: float, rmin: float, cost: float) -> np.ndarray:
-    """Return signals from probabilities, dropping those whose barrier is below rmin x current cost."""
-    sig = probs_to_signal(P, thr)
-    barrier = params.SL_ATR * ds["atr"].values            # SL/TP distance in USD/oz
-    # the filter uses the signal bar's spread, which is known at decision time
-    c_now = np.maximum(ds["spread"].values.astype(float), params.SPREAD_FLOOR_POINTS) * params.POINT + params.SLIPPAGE_ROUND_TRIP
-    sig[barrier / c_now < rmin] = 0
-    return sig
-
-
 def summarize(trades: pd.DataFrame) -> dict:
     """Return trade metrics including gross and net expectancy and the t-statistic."""
     m = metrics(trades)
@@ -139,12 +114,12 @@ def summarize(trades: pd.DataFrame) -> dict:
     return m
 
 
-def select_params(P_val, va, df, cost):
+def select_params(P_val, va, df, cost, bid_only=False):
     """Pick (thr, rmin) by validation t-statistic; the third value flags the fallback (too few trades)."""
     best, fb = None, None
     for thr in params.THR_GRID:
         for rmin in RMIN_GRID:
-            t = run_backtest(df, frame(va, make_signal(P_val, va, thr, rmin, cost)), cost)
+            t = run_backtest(df, frame(va, make_signal(P_val, va, thr, rmin)), cost, bid_only=bid_only)
             n = len(t)
             if fb is None or n > fb[0]:
                 fb = (n, thr, rmin)
@@ -259,6 +234,8 @@ def process_config(raw, tf, h, ci_boot):
             row = {**common, "strategy": name, "split": s, "thr": thr, "rmin": rmin, "fallback": fb}
             if t is not None:
                 row.update(summarize(t))
+                extra = params.SLIPPAGE_SENSITIVITY - params.SLIPPAGE_ROUND_TRIP   # slippage never moves a trade path
+                row["net_per_trade_high_slip"] = row["net_per_trade"] - extra
                 if s == "test" and len(t) >= 2:
                     row["gross_lo"], row["gross_hi"] = block_mean_ci((t["pnl"] + t["cost"]).values, 5, ci_boot)
                     row["net_lo"], row["net_hi"] = block_mean_ci(t["pnl"].values, 5, ci_boot)
@@ -275,7 +252,7 @@ def process_config(raw, tf, h, ci_boot):
             P = {s: predict_probs(m, d[FEATURE_COLS]) for s, d in (("val", va), ("test", te))}
             thr, rmin, fb = select_params(P["val"], va, df, cost)
             for s, d in (("val", va), ("test", te)):
-                t = run_backtest(df, frame(d, make_signal(P[s], d, thr, rmin, cost)), cost)
+                t = run_backtest(df, frame(d, make_signal(P[s], d, thr, rmin)), cost)
                 add_row(name, s, P[s], t, thr, rmin, fb)
             store[(tf, h, name)] = dict(model=m, P_val=P["val"], P_test=P["test"], thr=thr, rmin=rmin)
 
@@ -318,7 +295,7 @@ def walk_forward(data, df, name, cost, n_folds):
         tr, va, te = data.iloc[: cut - purge], data.iloc[cut:fit_end], data.iloc[a:b]
         m = fit_model(name, tr, va)
         thr, rmin, _ = select_params(predict_probs(m, va[FEATURE_COLS]), va, df, cost)
-        t = run_backtest(df, frame(te, make_signal(predict_probs(m, te[FEATURE_COLS]), te, thr, rmin, cost)), cost)
+        t = run_backtest(df, frame(te, make_signal(predict_probs(m, te[FEATURE_COLS]), te, thr, rmin)), cost)
         all_tr.append(t)
         out.append(dict(fold=k + 1, start=str(te["time"].iloc[0])[:10], end=str(te["time"].iloc[-1])[:10], thr=thr,
                         rmin=rmin, trades=len(t), net_total=float(t["pnl"].sum()),
@@ -382,7 +359,7 @@ def final_stage(raw, store, best, table, n_cand, args, sens=None):
         df, data = prepare(raw, tf)
         tr, va, te = split3(data, h)
         S = store[(tf, h, name)]
-        sig = make_signal(S["P_test"], te, S["thr"], S["rmin"], cost)
+        sig = make_signal(S["P_test"], te, S["thr"], S["rmin"])
         trades = run_backtest(df, frame(te, sig), cost)
         n = len(trades)
         out.update(thr=S["thr"], rmin=S["rmin"], atr_k=round(k, 3), val_tstat=float(best["tstat"]), test_trades=n)
@@ -395,6 +372,10 @@ def final_stage(raw, store, best, table, n_cand, args, sens=None):
         out["net_ci"] = block_mean_ci(net, 5, args.boot)
         out["gross_ci"] = block_mean_ci(gross, 5, args.boot)
         out["breakeven_cost"] = out["gross_per_trade"]
+        high = run_backtest(df, frame(te, sig), cost, slippage=params.SLIPPAGE_SENSITIVITY)
+        out["high_slippage"] = params.SLIPPAGE_SENSITIVITY
+        out["net_per_trade_high_slip"] = float(high["pnl"].mean())
+        out["net_ci_high_slip"] = block_mean_ci(high["pnl"].values, 5, args.boot)
         out["mean_cost_actual"] = mean_cost
 
         obs, null, p = perm_test(df, te, sig, args.perm)
@@ -418,6 +399,7 @@ def final_stage(raw, store, best, table, n_cand, args, sens=None):
         wf.to_csv(RES_DIR / "walk_forward.csv", index=False)
         out["wf_pos_folds"], out["wf_folds"] = int((wf["net_total"] > 0).sum()), len(wf)
         out["wf_net_total"] = float(wf["net_total"].sum())
+        out["wf_net_total_high_slip"] = out["wf_net_total"] - (params.SLIPPAGE_SENSITIVITY - params.SLIPPAGE_ROUND_TRIP) * len(wf_tr)
         out["wf_gross_per_trade"] = float((wf_tr["pnl"] + wf_tr["cost"]).mean()) if len(wf_tr) else float("nan")
 
         fig, ax = plt.subplots(figsize=(9, 4))
@@ -471,6 +453,8 @@ def final_stage(raw, store, best, table, n_cand, args, sens=None):
             fig.tight_layout()
             fig.savefig(RES_DIR / "fig7_importance.png", dpi=130)
             plt.close(fig)
+        else:
+            (RES_DIR / "fig7_importance.png").unlink(missing_ok=True)    # never leave another model's figure behind
 
     lk = table[(table.tf == tf) & (table.horizon == h) & (table.strategy == "HourLookup") & (table.split == "test")]
     lg = table[(table.tf == tf) & (table.horizon == h) & (table.strategy == name) & (table.split == "test")]
@@ -497,6 +481,9 @@ def final_stage(raw, store, best, table, n_cand, args, sens=None):
         f"- Net trading expectancy (mean transaction-cost drag {mean_cost:.2f}): {out['net_per_trade']:.3f} "
         f"(95% CI {out['net_ci'][0]:.3f} to {out['net_ci'][1]:.3f})",
         f"- Break-even cost: {out['breakeven_cost']:.3f} USD/oz",
+        f"- Slippage sensitivity ({out['high_slippage']:.2f} USD/oz, same trades): net trading expectancy "
+        f"{out['net_per_trade_high_slip']:.3f} (95% CI {out['net_ci_high_slip'][0]:.3f} to {out['net_ci_high_slip'][1]:.3f}); "
+        f"walk-forward total {out['wf_net_total_high_slip']:.2f}",
         f"- Direction permutation test: p = {out['perm_p']:.4f}; Bonferroni x{n_cand}: p = {out['perm_p_adj']:.4f}",
         f"- Walk-forward: {out['wf_pos_folds']}/{out['wf_folds']} windows with positive net PnL; total {out['wf_net_total']:.2f} USD/oz",
         f"- Volatility AUC (flat vs. active): {out['auc_vol']:.3f} (95% CI {out['auc_vol_ci'][0]:.3f} to {out['auc_vol_ci'][1]:.3f})",
@@ -507,6 +494,9 @@ def final_stage(raw, store, best, table, n_cand, args, sens=None):
         ("The test period shows statistical evidence of a net edge; it still needs confirmation on new data."
          if evidence else
          "**No statistical evidence of a net edge** (the confidence interval includes zero or the adjusted p-value is not below 0.05)."),
+        "",
+        "Execution: Bid/Ask on bar data with one spread value per bar (resampled bars use the mean M5 spread); "
+        "the order of SL and TP inside a bar is unknown, so SL is assumed first.",
         "",
         "Limitations: the block bootstrap does not capture trend differences between train and test, so intervals may be optimistic; "
         "one symbol, one broker, one period; Bonferroni is conservative because candidates are correlated.",
@@ -522,7 +512,8 @@ def write_protocol(args, tfs, horizons) -> None:
         "lightgbm_model": "mean probability of deterministic models over seeds['ensemble']",
         "tfs": tfs, "horizons": horizons, "split": [params.TRAIN_FRAC, params.VAL_FRAC],
         "gap_min_hours": params.GAP_MIN_HOURS, "expected_bars": EXPECTED_BARS,
-        "cost": "dynamic", "point": params.POINT, "spread_floor_points": params.SPREAD_FLOOR_POINTS,
+        "execution": "bid_ask: buy at Ask, sell at Bid; short SL/TP/exit on Bid + bar spread; SL first",
+        "cost": "dynamic", "slippage_sensitivity": params.SLIPPAGE_SENSITIVITY, "point": params.POINT, "spread_floor_points": params.SPREAD_FLOOR_POINTS,
         "slippage_round_trip": params.SLIPPAGE_ROUND_TRIP,
         "thr_grid": params.THR_GRID, "rmin_grid": RMIN_GRID, "min_trades_sel": MIN_TRADES_SEL,
         "selection_rule": "max t-stat of net PnL per trade on validation",
