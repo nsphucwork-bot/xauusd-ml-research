@@ -165,19 +165,57 @@ python bot.py --max-bars 3       # dry run; add --send only on a Demo account
 
 ## Limitations
 
-* **Overlapping labels.** Labels look 6 to 24 bars ahead, so neighbouring rows share information. Splits and walk-forward folds are purged by one horizon, but there is no sample-uniqueness weighting or longer embargo, so some dependence inside the training set remains.
-* **One spread per bar.** Bid/Ask is built from a single spread value per bar, and resampled bars use the mean M5 spread. Widening around rollover and news is not captured, and the order of stop and target inside a bar is unknown (the stop is assumed first).
-* **Slippage** is charged once per trade, not once per side.
-* **Selection and sample size.** About 1.4 years, one symbol and one broker. The test period was seen in v1, v2 and during the exploratory work listed in `PLAN_v2.1.md`, and a falling market dominates it. Block-bootstrap intervals do not capture the difference in trend between train and test and are probably too narrow.
-* **Number of trades.** The M15/12 LightGBM and M15/6 LightGBM test results rest on 9 and 7 trades.
-* **Time zones and sessions.** Sessions use fixed UTC hours and ignore daylight saving.
-* **Platform dependence of LightGBM** is described under Reproducibility.
-* **Live side.** The bot's risk filters (maximum spread, blackout windows) are not simulated in the backtest, and no forward execution data exist.
+### Evidence status
 
-## Next steps
+* **The test window is contaminated.** It was examined in v1 and v2, and in exploratory runs made before `PLAN_v2.1.md` (LightGBM seeds 1–10 and 42, a trial Bid/Ask engine, a Long/Short split of H1/24 LogReg, and a v1/v2 gap-filter comparison). The directional decomposition was planned after its basic split had already been seen. The plan and the first 20-seed ensemble results were committed together in `dd49106`, so git history cannot show that the plan came first. v2.1 is a disciplined re-analysis and provides no new out-of-sample evidence.
+* **Selection is weak and multiple testing is only partly addressed.** The selected configuration had a validation t-statistic of 0.39. The choice changes with the execution model and with the minimum-trade threshold. The Bonferroni adjustment covers only the 14 candidates and does not account for earlier looks at the test window.
 
-1. **Test whether a volatility or regime filter has a role in a separate strategy.** The model's only consistent signal is the active-versus-quiet forecast, and most of it comes from the hour of day. A direct test is to apply a volatility filter to a simple rule with a pre-declared hypothesis and compare against an `HourLookup` filter in the same role, requiring a net interval above zero over at least 200 trades.
-2. **Extend forward execution logging on an MT5 Demo account.** For every order, record the requested price, Bid and Ask at the decision, the fill price, the latency and the realised spread, so the per-bar spread and 0.05 USD/oz slippage assumptions can be compared with measured values.
+### Sample and market regime
+
+* **Trade counts are thin.** Of the four ML configurations with positive net trading expectancy on test, M15/6 LightGBM rests on 7 trades, H1/6 LogReg on 28, H1/12 LogReg on 75 and H1/24 LogReg on 107. M15/12 LightGBM, whose net expectancy is negative, rests on 9. More trades would not by themselves remove the contamination or the dependence on one market regime.
+* **The H1/24 LogReg result depends on direction in a falling market.** Gold fell 15.6% over the test window. Short trades returned +2.908 USD/oz each (84 trades) and long trades −2.005 (23 trades). Holding entries and the 23/84 split fixed, the observed 1.852 sits at the 56th percentile of the direction permutations (p = 0.441). An always-short rule earned +2.540 per trade on 192 trades. Timing skill cannot be distinguished from directional exposure.
+* **Behaviour in other regimes is unknown.** No sideways or rising test regime was evaluated. A persistent short tilt would be expected to work against the strategy in a rising market. In a sideways market, any profit would have to come from something other than sustained drift, and this study did not detect timing skill. These are risks inferred from the decomposition, not measured outcomes.
+* **Direction forecasting is not supported where it is reported here.** For M15/12 LightGBM, direction AUC is 0.480 (95% interval 0.431 to 0.539). This figure should not be read as a measurement of H1/24 LogReg.
+
+### Data and execution
+
+* **One data source.** All results come from a single MetaTrader 5 export of `XAUUSDm`: one broker, 100,000 M5 bars from 2025-07-08 to 2026-12-03, about 1.4 years. Prices, spreads and session breaks have not been compared with any other source.
+* **No execution evidence.** The only verified live-side evidence is one dry-run on 2026-12-04 on an MT5 Demo account, in which a SELL signal was skipped because it was 484 seconds past the bar close (limit 120 seconds). No order was sent. Fill price, slippage and latency have not been measured, and order sending in `bot.py` has not been exercised in this release.
+* **Costs are assumptions.** There is one spread value per bar (resampled bars use the mean M5 spread), so widening around rollover and news is not captured. Slippage of 0.05 USD/oz is charged once per trade, not once per side. Commission and swap are set to 0. The bot's risk filters (maximum spread, blackout windows) are not simulated.
+* **Intrabar order is unknown.** When stop and target fall in the same bar, the stop is assumed first.
+* **Gap handling is inconsistent.** The backtest skips trades whose holding window contains a flagged gap, using information from after entry. No equivalent rule was identified in the live signal path, and the effect has not been measured.
+
+### Modelling and measurement
+
+* **Overlapping labels.** Labels look 6 to 24 bars ahead. Splits and walk-forward folds are purged by one horizon, but there is no sample-uniqueness weighting or longer embargo, so some dependence inside the training set remains.
+* **Intervals are probably too narrow.** Block-bootstrap intervals do not capture the difference in trend between train and test.
+* **LightGBM is platform-dependent.** Last-bit differences in floating-point features change its results (see Reproducibility).
+* **Sessions** use fixed UTC hours and ignore daylight saving.
+
+## What this study can and cannot claim
+
+| A disciplined re-analysis of this dataset can claim | It cannot claim |
+| - | - |
+| The selected configuration has not demonstrated a net edge: its 95% interval (−3.001 to +6.550) includes zero, the permutation p-value is 0.200 and the Bonferroni-adjusted p-value is 1.0. | That no edge exists. |
+| The H1/24 LogReg figure of +1.852 is not distinguishable from what its long/short mix produces on the same entries (p = 0.441). Decision rule 4 is not met. | Timing skill, directional skill, or usefulness of the short bias in another regime. |
+| Selection is sensitive to the execution model, the minimum-trade rule and, for LightGBM, the seed. | That the selected configuration is stably the best. |
+| The v1 gap filter removed the New York session from the H1/12 labelled rows. The earlier AUC explanation is not supported. | How the gap filter affects prediction inside the New York session at H1. |
+| For M15/12 LightGBM, most volatility discrimination is matched by time of day (AUC 0.630 against 0.623 for `HourLookup`). | That this finding generalises to H1/24 LogReg or to other data. |
+| Under the stated cost assumptions, the mean drag on H1/24 LogReg is small relative to its (uncertain) gross expectancy. | That the strategy is executable at those costs. |
+| The code and analysis expose specific errors in earlier releases. | New out-of-sample evidence, a durable edge, or readiness for live trading. |
+
+## Future work / stricter protocol
+
+The steps below have not been carried out.
+
+1. **Lock an untouched holdout before any design or trial.** Use only data after 2026-12-03. Before any computation on it, commit and tag, separately from results, the code, features, labels, model, seeds, thresholds, cost assumptions, decision rules and end condition. Record a data hash on export and evaluate once. Any change after seeing the result requires a new holdout.
+2. **Control multiple testing across the entire research history.** Maintain a trial register covering v1, v2, exploratory runs and all later variants. Name one primary configuration and one primary hypothesis in advance and label everything else exploratory. Fix the correction method (for example Bonferroni over the registered family, or the Deflated Sharpe Ratio) and the claim thresholds before evaluation.
+3. **Fix the minimum sample size before looking.** Derive the required number of trades from a written power analysis that states the smallest effect of interest and accounts for dependence. Treat 200 trades as a floor, not as proof of adequate power. If the pre-specified number is not reached, report the result as inconclusive. Do not inspect interim performance unless a stopping rule was declared in advance.
+4. **Test across regimes.** Define rising, falling and sideways regimes in advance using only information available at the time, with a minimum trade count per regime. For each regime report the long/short split, always-long, always-short and the count-preserving direction permutation. A regime that does not occur in the holdout remains untested.
+5. **Test across data sources.** Apply the frozen model to a second broker's gold data and compare bars, spreads, signals and results. Same-date data from another broker tests source dependence only; it is not an independent sample of market conditions.
+6. **Collect forward execution data on an MT5 Demo account.** Log bar-close time, decision time, skip reasons, requested price, Bid and Ask at the decision, fill price, latency and realised spread, including rejected orders. Compare these with the per-bar spread and the 0.05 USD/oz slippage assumption. Demo fills may not represent real-account fills.
+7. **Remove known implementation dependencies before freezing.** Make gap handling identical in the backtest and the live path, using only information available at entry. Specify platform and feature precision for LightGBM in advance and verify cross-platform agreement.
+8. **Test a volatility or regime filter as a separate, pre-declared hypothesis.** Compare it with an `HourLookup` filter in the same role on the untouched holdout, requiring a net interval above zero and meeting the sample requirement in step 3.
 
 ## Use of AI tools
 

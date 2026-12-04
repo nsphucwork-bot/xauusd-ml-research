@@ -64,6 +64,26 @@ Chronological record of the observations that changed the project between v1 (20
 
 **Impact.** The Windows grid differs from the Linux grid in LightGBM rows only (for example M5/12 selects `rmin` = 8.0 with 219 test trades and net −0.333, against `rmin` = 0.0, 262 trades and −0.399; M15/12 gives 10 trades and +0.179 against 9 and −0.395). EMA cross and LogReg rows are identical, and the configuration selected on validation is LogReg H1/24 on both machines. The M5/12 difference was not re-tested with the Windows features, so its cause is assumed to be the same but unconfirmed. Differences of this size in a 9-trade result show that LightGBM figures from small trade counts should not be interpreted. The dry-run shows connection and the staleness guard only; no order, fill, slippage or latency was observed.
 
+## 7. Test-set contamination, thin samples and directional exposure
+
+**Observation.** Final review of the v2.1 documentation showed that the limits on inference needed to be stated together: the test window had been examined repeatedly, several configurations rest on few trades, and the selected result is exposed to the direction of a falling market.
+
+**Investigation.** The window was seen in v1, v2 and the exploratory runs listed in `PLAN_v2.1.md`, including a Long/Short split of H1/24 LogReg. The plan and the first ensemble results were committed together in `dd49106`. M15/6 LightGBM, M15/12 LightGBM and H1/6 LogReg have 7, 9 and 28 test trades. H1/24 LogReg has 107 trades (84 short at +2.908, 23 long at −2.005) while gold fell 15.6%. The count-preserving direction permutation places the observed 1.852 at the 56th percentile (p = 0.441); always-short earns +2.540 on 192 trades.
+
+**Decision.** v2.1 is described as a disciplined re-analysis, not new out-of-sample evidence. The H1/24 LogReg figure is not presented as evidence of timing skill or a durable edge. A stricter protocol (untouched holdout, trial register, pre-specified sample requirement, regime tests) is set out in the README as future work.
+
+**Impact.** Claims are narrowed; reported results are unchanged. Performance in sideways or rising markets remains untested. The proposed protocol has not been executed.
+
+## 8. Limits of the execution evidence and the data source
+
+**Observation.** The backtest has not been checked against measured fills, and all results depend on a single data source.
+
+**Investigation.** The data are one export of 100,000 M5 bars of `XAUUSDm` from one broker (2025-07-08 to 2026-12-03). The only verified live-side evidence is the 2026-12-04 dry-run, which skipped a SELL signal as stale (484 s after the bar close, limit 120 s). No order was sent. Gap skipping in the backtest uses information from after entry; no equivalent rule was identified in the live path.
+
+**Decision.** The spread and 0.05 USD/oz slippage figures are treated as unvalidated assumptions. The dry-run is cited only as evidence of connection and of the staleness guard. Demo execution logging, a second data source and consistent gap handling are listed as future work.
+
+**Impact.** No claim of executability, measured slippage or latency, or generalisation across brokers is made. The effect of the gap-handling difference has not been measured.
+
 ## Use of AI tools
 
 The research question, pre-registered plan, evaluation criteria, and all Windows and MetaTrader 5 checks, including spotting and diagnosing the cross-platform LightGBM discrepancy, were carried out by the repository author, who takes responsibility for all reported conclusions. Claude (Anthropic) assisted with code refactoring, unit tests, Linux sandbox verification, and documentation drafts, recorded via `Co-Authored-By` trailers on commits `dd49106` through `a862d03`. Additional AI tools were used for independent methodological critique and consistency reviews.
