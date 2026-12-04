@@ -1,8 +1,7 @@
-"""Phân tích bổ sung (EXPLORATORY, chạy SAU thí nghiệm chính, không dùng để chọn lại cấu hình).
-  A. Khoảng tin cậy block-bootstrap cho AUC (nhãn chồng lấn nhau nên bootstrap từng hàng quá hẹp).
-  B. Tách nguồn dự báo biến động: toàn bộ feature / chỉ giờ-ngày / không có giờ-ngày / bảng tra theo giờ (baseline).
-  C. Độ phủ theo phiên của dữ liệu có nhãn: kiểm tra thiên lệch do nghỉ phiên hàng ngày.
-Chạy:  python extra_analysis.py            (mặc định các cấu hình 6 và 12 nến, giống lần chạy chính)"""
+"""Exploratory analysis run after the main grid (never used for selection): AUC source and session coverage.
+
+Usage: python extra_analysis.py [--horizons 6,12,24]
+"""
 import argparse
 
 import matplotlib
@@ -17,20 +16,21 @@ from features import FEATURE_COLS
 from signals import predict_probs
 
 TIME_COLS = ["hour_sin", "hour_cos", "dow", "session"]
-VARIANTS = {"toan_bo_feature": FEATURE_COLS,
-            "chi_gio_ngay": TIME_COLS,
-            "khong_gio_ngay": [c for c in FEATURE_COLS if c not in TIME_COLS]}
-ALL_NAMES = list(VARIANTS) + ["bang_tra_gio"]
+VARIANTS = {"all_features": FEATURE_COLS,
+            "time_only": TIME_COLS,
+            "no_time_features": [c for c in FEATURE_COLS if c not in TIME_COLS]}
+ALL_NAMES = list(VARIANTS) + ["hour_lookup"]
 PLOT_LABELS = {
-    "toan_bo_feature": "All features",
-    "chi_gio_ngay": "Hour-of-day only",
-    "khong_gio_ngay": "No hour-of-day",
-    "bang_tra_gio": "HourLookup",
+    "all_features": "All features",
+    "time_only": "Hour-of-day only",
+    "no_time_features": "No hour-of-day",
+    "hour_lookup": "HourLookup",
 }
 COLORS = ["#1f4e79", "#e9c46a", "#2a9d8f", "#9e9e9e"]
 
 
 def main():
+    """Write the AUC ablation table, session coverage and figure 8."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--tfs", default="M5,M15,H1")
     ap.add_argument("--horizons", default="6,12")
@@ -43,12 +43,12 @@ def main():
     rows, cover = [], []
     for tf in tfs:
         for h in horizons:
-            print(f"  đang chạy {tf} / chân trời {h} ...", flush=True)
+            print(f"  running {tf} / horizon {h} ...", flush=True)
             with ex.settings(tf, h):
                 df, data = ex.prepare(raw, tf)
                 tr, va, te = ex.split3(data, h)
                 yte = (te["label"] + 1).astype(int).values
-                # C. độ phủ theo phiên của các hàng có nhãn hợp lệ
+                # session coverage of labelled rows
                 sess = np.select([data["time"].dt.hour < 7, data["time"].dt.hour < 13, data["time"].dt.hour < 21], [0, 1, 2], 3)
                 share = pd.Series(sess).value_counts(normalize=True).reindex([0, 1, 2, 3]).fillna(0)
                 cover.append({"tf": tf, "horizon": h, "rows": len(data), **{ex.SESSION_NAMES[i]: round(share[i], 3) for i in range(4)}})
@@ -57,7 +57,7 @@ def main():
                 for name, cols in VARIANTS.items():
                     m = fit_ensemble(tr, va, cols)
                     preds[name] = predict_probs(m, te[cols])
-                preds["bang_tra_gio"] = ex.hour_lookup_probs(tr, te)          # baseline: chỉ bảng tra theo giờ
+                preds["hour_lookup"] = ex.hour_lookup_probs(tr, te)
                 for name, P in preds.items():
                     av, ad = ex.aucs(P, yte)
                     (vl, vh), (dl, dh) = ex.block_ci(P, yte, block, args.boot)
@@ -70,12 +70,12 @@ def main():
     res.to_csv(ex.RES_DIR / "extra_auc_ablation.csv", index=False)
     cov.to_csv(ex.RES_DIR / "extra_coverage.csv", index=False)
 
-    print("\n===== A+B. AUC trên tập test (khoảng tin cậy 95% block-bootstrap) =====")
+    print("\n===== TEST AUC (95% block-bootstrap CI) =====")
     show = res.copy()
     show["auc_vol"] = show.apply(lambda r: f"{r.auc_vol:.3f} [{r.auc_vol_lo:.3f}, {r.auc_vol_hi:.3f}]", axis=1)
     show["auc_dir"] = show.apply(lambda r: f"{r.auc_dir:.3f} [{r.auc_dir_lo:.3f}, {r.auc_dir_hi:.3f}]", axis=1)
     print(show[["tf", "horizon", "variant", "n_test", "auc_vol", "auc_dir"]].to_string(index=False))
-    print("\n===== C. Tỷ lệ hàng có nhãn theo phiên (UTC) =====")
+    print("\n===== SHARE OF LABELLED ROWS BY SESSION (UTC) =====")
     print(cov.to_string(index=False))
 
     cfgs = [f"{a}/{b}" for a, b in dict.fromkeys(zip(res["tf"], res["horizon"]))]
@@ -98,7 +98,7 @@ def main():
     fig.tight_layout()
     fig.savefig(ex.RES_DIR / "fig8_ablation.png", dpi=130)
     plt.close(fig)
-    print(f"\nĐã lưu extra_auc_ablation.csv, extra_coverage.csv, fig8_ablation.png vào {ex.RES_DIR}")
+    print(f"\nSaved extra_auc_ablation.csv, extra_coverage.csv, fig8_ablation.png to {ex.RES_DIR}")
 
 
 if __name__ == "__main__":

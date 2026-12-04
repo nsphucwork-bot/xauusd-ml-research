@@ -1,4 +1,4 @@
-"""In giá live và phát hiện nến vừa đóng. Dừng bằng Ctrl+C."""
+"""Print live quotes and report each closed bar."""
 import time
 import MetaTrader5 as mt5
 import config
@@ -7,17 +7,18 @@ from data import TF_MAP
 
 
 def main() -> None:
+    """Poll MT5 until Ctrl+C."""
     connector.connect()
     info = connector.ensure_symbol(config.SYMBOL)
     tf = TF_MAP[config.TIMEFRAME]
     last_closed_time = None
     last_quote = None
-    print(f"Đang theo dõi {config.SYMBOL} {config.TIMEFRAME}. Ctrl+C để dừng.")
+    print(f"Watching {config.SYMBOL} {config.TIMEFRAME}. Ctrl+C to stop.")
     try:
         while True:
             tick = mt5.symbol_info_tick(config.SYMBOL)
             if tick is None:
-                print("Không có tick, thử kết nối lại...")
+                print("No tick, reconnecting...")
                 mt5.shutdown(); time.sleep(2); connector.connect()
                 continue
 
@@ -28,7 +29,7 @@ def main() -> None:
                       f"ask={tick.ask:.{info.digits}f} spread={spread_pts}pts   ", end="")
                 last_quote = quote
 
-            # rates[0] = nến vừa đóng, rates[1] = nến đang hình thành
+            # rates[0] = just closed, rates[1] = forming
             rates = mt5.copy_rates_from_pos(config.SYMBOL, tf, 0, 2)
             if rates is not None and len(rates) == 2:
                 closed = rates[0]
@@ -37,11 +38,11 @@ def main() -> None:
                 elif closed["time"] != last_closed_time:
                     last_closed_time = closed["time"]
                     t = time.strftime("%Y-%m-%d %H:%M", time.gmtime(closed["time"]))
-                    print(f"\n[NẾN ĐÓNG {t}] O={closed['open']} H={closed['high']} "
+                    print(f"\n[BAR CLOSED {t}] O={closed['open']} H={closed['high']} "
                           f"L={closed['low']} C={closed['close']} vol={closed['tick_volume']}")
             time.sleep(0.5)
     except KeyboardInterrupt:
-        print("\nĐã dừng.")
+        print("\nStopped.")
     finally:
         connector.shutdown()
 

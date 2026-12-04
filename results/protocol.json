@@ -1,15 +1,6 @@
 {
-  "version": "v2.1-step1",
+  "version": "v2.1",
   "lightgbm_model": "mean probability of deterministic models over seeds['ensemble']",
-  "changes_vs_v1": [
-    "gap rule: only gaps >= GAP_MIN_HOURS are excluded (daily 1h break allowed)",
-    "dynamic cost = bar spread x POINT + fixed slippage (long: entry bar, short: exit bar)",
-    "resample keeps only complete bars (M15: 3 sub-bars, H1: 12 sub-bars)",
-    "added HourLookup baseline, min-trades sensitivity (20/50/100), block-bootstrap CI for all configs"
-  ],
-  "gap_min_hours": 3.0,
-  "point": 0.001,
-  "slippage": 0.05,
   "tfs": [
     "M5",
     "M15",
@@ -20,12 +11,19 @@
     12,
     24
   ],
-  "rmin_grid": [
-    0.0,
-    3.0,
-    5.0,
-    8.0
+  "split": [
+    0.7,
+    0.15
   ],
+  "gap_min_hours": 3.0,
+  "expected_bars": {
+    "M15": 3,
+    "H1": 12
+  },
+  "cost": "dynamic",
+  "point": 0.001,
+  "spread_floor_points": 0,
+  "slippage_round_trip": 0.05,
   "thr_grid": [
     0.4,
     0.45,
@@ -34,13 +32,19 @@
     0.6,
     0.65
   ],
-  "min_trades_sel": 20,
-  "cost": "dynamic",
-  "split": [
-    0.7,
-    0.15
+  "rmin_grid": [
+    0.0,
+    3.0,
+    5.0,
+    8.0
   ],
-  "selection_rule": "max t-stat of net pnl/trade on validation; test reported once",
+  "min_trades_sel": 20,
+  "selection_rule": "max t-stat of net PnL per trade on validation",
+  "permutations": 1000,
+  "trade_boot": 5000,
+  "auc_boot": 500,
+  "config_ci_boot": 300,
+  "walk_forward_folds": 5,
   "seeds": {
     "model": 42,
     "perm": 7,

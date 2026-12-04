@@ -1,6 +1,4 @@
-"""Tạo feature. HÀM NÀY DÙNG CHUNG cho huấn luyện (train) và chạy live.
-Quy tắc: feature tại nến t chỉ dùng dữ liệu từ nến t trở về trước.
-Khi chạy live hãy đưa vào >= 1000 nến gần nhất để các chỉ báo EMA ổn định."""
+"""Features shared by training and live use; row t uses bars up to t only (pass >= 1000 bars live)."""
 import numpy as np
 import pandas as pd
 
@@ -38,7 +36,7 @@ FEATURE_COLS = [
 
 
 def build_features(df: pd.DataFrame) -> pd.DataFrame:
-    """df cần cột: time (UTC), open, high, low, close, tick_volume, (spread)."""
+    """Return FEATURE_COLS and atr from bars with time (UTC), OHLC, tick_volume and optional spread."""
     o, h, l, c, v = df["open"], df["high"], df["low"], df["close"], df["tick_volume"]
     atr = _atr(df, 14)
     f = pd.DataFrame(index=df.index)
@@ -79,10 +77,10 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     f["hour_sin"] = np.sin(2 * np.pi * hour / 24)
     f["hour_cos"] = np.cos(2 * np.pi * hour / 24)
     f["dow"] = t.dt.dayofweek
-    # Phiên (UTC): 0=Á (0-7h), 1=Âu (7-13h), 2=Mỹ (13-21h), 3=cuối ngày (21-24h)
+    # session (UTC): 0 = Asia 00-07, 1 = London 07-13, 2 = New York 13-21, 3 = late 21-24; ignores DST
     f["session"] = np.select([t.dt.hour < 7, t.dt.hour < 13, t.dt.hour < 21], [0, 1, 2], 3)
 
     f["spread_pts"] = df["spread"] if "spread" in df.columns else np.nan
 
-    f["atr"] = atr   # KHÔNG phải feature; dùng để tạo nhãn / SL-TP
+    f["atr"] = atr   # not a feature; used for labels and SL/TP
     return f

@@ -1,4 +1,4 @@
-"""Ngày 5: đặt/đóng lệnh trên MT5 (CHỈ DEMO) và truy vấn vị thế, kết quả trong ngày."""
+"""MT5 order execution (demo accounts only), position queries and daily statistics."""
 from datetime import datetime, timedelta
 
 import MetaTrader5 as mt5
@@ -9,21 +9,21 @@ import config
 
 
 def assert_demo():
-    """Chốt chặn an toàn: dừng ngay nếu không phải tài khoản DEMO hoặc Algo Trading đang tắt."""
+    """Raise unless connected to a demo account with algo trading enabled."""
     acc = mt5.account_info()
     if acc is None:
-        raise RuntimeError("Không đọc được thông tin tài khoản")
+        raise RuntimeError("Cannot read account information")
     if acc.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO:
-        raise RuntimeError("DỪNG: đây KHÔNG phải tài khoản DEMO. Bot này chỉ được chạy trên demo.")
+        raise RuntimeError("STOP: this is NOT a demo account. The bot runs on demo only.")
     if not mt5.terminal_info().trade_allowed:
-        raise RuntimeError("Algo Trading đang TẮT: bấm nút 'Algo Trading' trên thanh công cụ MT5 (phải màu xanh)")
+        raise RuntimeError("Algo Trading is OFF: enable the 'Algo Trading' button in the MT5 toolbar")
     if not acc.trade_allowed:
-        raise RuntimeError("Tài khoản không được phép giao dịch")
+        raise RuntimeError("This account is not allowed to trade")
     return acc
 
 
 def pick_filling(info) -> int:
-    """Chọn kiểu khớp lệnh mà broker cho phép (mỗi broker một kiểu)."""
+    """Return a filling mode the broker accepts."""
     if info.filling_mode & mt5.SYMBOL_FILLING_IOC:
         return mt5.ORDER_FILLING_IOC
     if info.filling_mode & mt5.SYMBOL_FILLING_FOK:
@@ -47,7 +47,7 @@ def server_now(symbol: str):
 
 
 def today_stats(symbol: str):
-    """(lãi/lỗ hôm nay tính cả lệnh đang mở, số lệnh đã vào hôm nay). Ngày tính theo giờ server."""
+    """Return (today's PnL including open positions, entries today); the day follows server time."""
     now_s = server_now(symbol)
     day_start = now_s - now_s % 86400
     deals = mt5.history_deals_get(datetime.now() - timedelta(days=4), datetime.now() + timedelta(days=2)) or ()
@@ -69,11 +69,11 @@ def _fail(stage, res=None):
 
 
 def open_position(symbol: str, signal: int, atr: float, comment: str = "xau-bot") -> dict:
-    """signal: +1 mua, -1 bán. SL/TP đặt theo ATR giống backtest."""
+    """Send a market order (+1 buy, -1 sell) with ATR-based SL/TP around the fill price."""
     info = mt5.symbol_info(symbol)
     tick = mt5.symbol_info_tick(symbol)
     spread = tick.ask - tick.bid
-    min_dist = (info.trade_stops_level + 10) * info.point + spread   # khoảng cách tối thiểu broker yêu cầu
+    min_dist = (info.trade_stops_level + 10) * info.point + spread   # broker minimum stop distance
     sl_d = max(params.SL_ATR * atr, min_dist)
     tp_d = max(params.TP_ATR * atr, min_dist)
     if signal == 1:
@@ -84,7 +84,7 @@ def open_position(symbol: str, signal: int, atr: float, comment: str = "xau-bot"
         sl, tp = price + sl_d, price - tp_d
     req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": symbol, "volume": trade_volume(info),
            "type": otype, "price": price, "sl": round(sl, info.digits), "tp": round(tp, info.digits),
-           "deviation": params.DEVIATION_POINTS, "magic": params.MAGIC, "comment": comment,   # comment: chỉ ASCII, tối đa 31 ký tự
+           "deviation": params.DEVIATION_POINTS, "magic": params.MAGIC, "comment": comment,   # ASCII, at most 31 characters
            "type_time": mt5.ORDER_TIME_GTC, "type_filling": pick_filling(info)}
     chk = mt5.order_check(req)
     if chk is None or chk.retcode not in (0, mt5.TRADE_RETCODE_DONE):
@@ -108,7 +108,7 @@ def close_position(pos, reason: str = "") -> dict:
     res = mt5.order_send(req)
     if res is None or res.retcode != mt5.TRADE_RETCODE_DONE:
         return _fail(f"close {pos.ticket}", res)
-    print(f"Đã đóng lệnh {pos.ticket} ({reason})")
+    print(f"Closed position {pos.ticket} ({reason})")
     return dict(ok=True, retcode=res.retcode, comment=reason)
 
 
@@ -121,19 +121,18 @@ def close_all(symbol: str, reason: str = "close all") -> int:
 
 
 def close_if_expired(symbol: str) -> int:
-    """Đóng lệnh đã giữ quá HORIZON_BARS nến (đúng như backtest)."""
+    """Close positions held for HORIZON_BARS bars, as in the backtest."""
     max_age = params.HORIZON_BARS * STEP_MIN[config.TIMEFRAME] * 60
     now_s = server_now(symbol)
     n = 0
     for p in my_positions(symbol):
-        if now_s - p.time >= max_age and close_position(p, "hết thời gian giữ lệnh")["ok"]:
+        if now_s - p.time >= max_age and close_position(p, "holding period expired")["ok"]:
             n += 1
     return n
 
 
 def find_entries_for_bar(symbol: str, tag: str, bar_end_epoch: int, window_sec: int) -> list:
-    """Chống gửi trùng: trả về ticket của vị thế/deal VÀO đã tồn tại cho nến này.
-    Khớp theo comment (mã nến) HOẶC theo thời điểm vào lệnh nằm ngay sau khi nến đóng (phòng broker sửa comment)."""
+    """Return tickets already opened for this bar, matched by comment tag or entry time (duplicate guard)."""
     lo, hi = bar_end_epoch - 5, bar_end_epoch + window_sec
     found = []
     for p in my_positions(symbol):

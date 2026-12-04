@@ -1,19 +1,19 @@
-# Tóm tắt thí nghiệm (tự sinh)
+# Experiment summary (generated)
 
-- Số cấu hình ứng viên được xét: **14** (khung thời gian x chân trời x mô hình)
-- Cấu hình chọn trên validation: **LightGBM, M15, chân trời 12 nến**, ngưỡng 0.45, bộ lọc biến động 0.0
-- Thống kê t trên validation: 0.45
-- Tập test: **9 lệnh**; lãi/lệnh trước chi phí -0.345 (KTC 95%: -5.467 đến 4.778) USD/oz
-- Lãi/lệnh sau chi phí (động, trung bình 0.30): -0.642 (KTC 95%: -5.759 đến 4.477)
-- Chi phí hòa vốn: -0.345 USD/oz
-- Kiểm định hoán vị (hướng giá): p = 0.4895; sau hiệu chỉnh Bonferroni x14: p = 1.0000
-- Walk-forward: 2/5 cửa sổ có lãi sau chi phí; tổng 29.83 USD/oz
-- AUC nhận ra nến đi ngang (biến động): 0.630 (KTC 0.597 đến 0.662)
-- AUC đoán hướng giá: 0.480 (KTC 0.431 đến 0.539)
-- So với bảng tra biến động theo giờ (test): logloss 1.0757 so với 1.0796; AUC biến động 0.630 so với 0.623; AUC hướng 0.480 so với 0.478
-- Độ nhạy theo số lệnh tối thiểu (chọn trên validation): >= 20 lệnh: LightGBM M15/12 (test 9 lệnh, lãi/lệnh sau chi phí -0.64); >= 50 lệnh: LogReg H1/24 (test 107 lệnh, lãi/lệnh sau chi phí 1.62); >= 100 lệnh: LightGBM M5/24 (test 128 lệnh, lãi/lệnh sau chi phí -1.02)
+- Candidates eligible for selection: **14** (timeframe x horizon x model)
+- Selected on validation: **LightGBM, M15, horizon 12 bars**, threshold 0.45, volatility filter 0.0
+- Validation t-statistic: 0.45
+- Test: **9 trades**; gross trading expectancy -0.345 (95% CI -5.467 to 4.778) USD/oz
+- Net trading expectancy (mean transaction-cost drag 0.30): -0.642 (95% CI -5.759 to 4.477)
+- Break-even cost: -0.345 USD/oz
+- Direction permutation test: p = 0.4895; Bonferroni x14: p = 1.0000
+- Walk-forward: 2/5 windows with positive net PnL; total 29.83 USD/oz
+- Volatility AUC (flat vs. active): 0.630 (95% CI 0.597 to 0.662)
+- Direction AUC: 0.480 (95% CI 0.431 to 0.539)
+- Against HourLookup (test): log loss 1.0757 vs 1.0796; volatility AUC 0.630 vs 0.623; direction AUC 0.480 vs 0.478
+- Sensitivity to the minimum validation trade count: >= 20 trades: LightGBM M15/12 (test 9 trades, net per trade -0.64); >= 50 trades: LogReg H1/24 (test 107 trades, net per trade 1.62); >= 100 trades: LightGBM M5/24 (test 128 trades, net per trade -1.02)
 
-## Kết luận
-**Không có bằng chứng thống kê về lợi thế sau chi phí** (khoảng tin cậy chứa 0 hoặc p sau hiệu chỉnh không đạt 0.05). Đây là kết luận hợp lệ cho bài toán này.
+## Conclusion
+**No statistical evidence of a net edge** (the confidence interval includes zero or the adjusted p-value is not below 0.05).
 
-Giới hạn: block-bootstrap không bắt được khác biệt xu hướng giữa giai đoạn train và test nên vẫn có thể lạc quan; một mã (XAUUSD), một broker, một giai đoạn; Bonferroni khá thận trọng vì các ứng viên tương quan với nhau.
+Limitations: the block bootstrap does not capture trend differences between train and test, so intervals may be optimistic; one symbol, one broker, one period; Bonferroni is conservative because candidates are correlated.

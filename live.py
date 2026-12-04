@@ -1,5 +1,4 @@
-"""Ngày 4: chạy real-time, CHỈ PHÁT TÍN HIỆU (không đặt lệnh). Dừng bằng Ctrl+C.
-Chạy thử ngắn:  python live.py --max-bars 3"""
+"""Real-time signals only, no orders. Short trial: python live.py --max-bars 3"""
 import argparse
 import contextlib
 import csv
@@ -22,7 +21,7 @@ from signals import load_bundle, predict_probs, probs_to_signal
 LOG_PATH = config.LOG_DIR / "signals.csv"
 LOG_COLS = ["bar_time_utc", "close", "p_short", "p_flat", "p_long", "signal",
             "atr", "spread_pts", "thr", "logged_at_utc"]
-SIGNAL_TEXT = {1: "MUA", -1: "BAN", 0: "-"}
+SIGNAL_TEXT = {1: "BUY", -1: "SELL", 0: "-"}
 
 
 def last_logged_time():
@@ -46,17 +45,17 @@ def append_log(row: dict) -> None:
 
 
 def compute_latest(model, meta, symbol, tf) -> dict:
-    """Tải nến, làm sạch, tính feature và dự đoán cho NẾN VỪA ĐÓNG (đúng pipeline lúc train)."""
+    """Return probabilities, signal and ATR for the last closed bar using the training pipeline."""
     rates = mt5.copy_rates_from_pos(symbol, tf, 0, params.LIVE_BARS)
     if rates is None or len(rates) < 600:
-        raise RuntimeError(f"Không tải đủ nến: {mt5.last_error()}")
+        raise RuntimeError(f"Not enough bars: {mt5.last_error()}")
     raw = to_df(rates)
-    with contextlib.redirect_stdout(io.StringIO()):   # tắt log của clean() cho gọn
-        df = clean(raw)                               # clean() tự bỏ nến đang hình thành
+    with contextlib.redirect_stdout(io.StringIO()):   # silence clean()
+        df = clean(raw)                               # clean() drops the forming bar
     feats = build_features(df)
     X = feats.iloc[[-1]][meta["features"]].replace([np.inf, -np.inf], np.nan)
     if X.isna().any().any():
-        raise RuntimeError("Feature có NaN ở nến mới nhất, bỏ qua nến này")
+        raise RuntimeError("NaN feature on the latest bar, skipping")
     P = predict_probs(model, X)
     sig = int(probs_to_signal(P, meta["thr"])[0])
     return dict(bar_time_utc=df["time"].iloc[-1], close=float(df["close"].iloc[-1]),
@@ -75,16 +74,17 @@ def market_is_open(symbol) -> bool:
 
 
 def main() -> None:
+    """Print and log a signal for every closed bar."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--poll", type=float, default=params.LIVE_POLL_SEC)
-    ap.add_argument("--max-bars", type=int, default=0, help="Dừng sau N nến (0 = chạy mãi)")
+    ap.add_argument("--max-bars", type=int, default=0, help="stop after N bars (0 = run until stopped)")
     args = ap.parse_args()
 
     model, meta = load_bundle()
     connector.connect()
     connector.ensure_symbol(config.SYMBOL)
     tf = TF_MAP[config.TIMEFRAME]
-    print(f"Chạy live {config.SYMBOL} {config.TIMEFRAME} | ngưỡng={meta['thr']} | CHỈ PHÁT TÍN HIỆU. Ctrl+C để dừng.")
+    print(f"Live {config.SYMBOL} {config.TIMEFRAME} | threshold={meta['thr']} | SIGNALS ONLY. Ctrl+C to stop.")
 
     last_seen, errors, n_done, warned_closed = None, 0, 0, False
     try:
@@ -92,7 +92,7 @@ def main() -> None:
             try:
                 if not market_is_open(config.SYMBOL):
                     if not warned_closed:
-                        print("Thị trường có vẻ đang đóng cửa (tick cũ). Chờ...")
+                        print("Market looks closed (stale tick). Waiting...")
                         warned_closed = True
                     time.sleep(30)
                     continue
@@ -100,7 +100,7 @@ def main() -> None:
 
                 r = mt5.copy_rates_from_pos(config.SYMBOL, tf, 0, 2)
                 if r is None or len(r) < 2:
-                    raise RuntimeError(f"copy_rates lỗi: {mt5.last_error()}")
+                    raise RuntimeError(f"copy_rates failed: {mt5.last_error()}")
                 closed_time = int(r[0]["time"])
                 if closed_time != last_seen:
                     last_seen = closed_time
@@ -109,7 +109,7 @@ def main() -> None:
                         res["logged_at_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
                         append_log(res)
                     print(f"[{res['bar_time_utc']}] close={res['close']:.2f} "
-                          f"P(bán/ngoài/mua)={res['p_short']:.2f}/{res['p_flat']:.2f}/{res['p_long']:.2f} "
+                          f"P(sell/flat/buy)={res['p_short']:.2f}/{res['p_flat']:.2f}/{res['p_long']:.2f} "
                           f"=> {SIGNAL_TEXT[res['signal']]}")
                     n_done += 1
                     if args.max_bars and n_done >= args.max_bars:
@@ -118,18 +118,18 @@ def main() -> None:
                 time.sleep(args.poll)
             except Exception as e:
                 errors += 1
-                print(f"Lỗi ({errors}): {e}")
+                print(f"Error ({errors}): {e}")
                 time.sleep(min(5 * errors, 60))
                 if errors >= 3:
-                    print("Thử kết nối lại MT5...")
+                    print("Reconnecting to MT5...")
                     mt5.shutdown()
                     time.sleep(2)
                     try:
                         connector.connect()
                     except Exception as e2:
-                        print(f"Kết nối lại thất bại: {e2}")
+                        print(f"Reconnect failed: {e2}")
     except KeyboardInterrupt:
-        print("\nĐã dừng.")
+        print("\nStopped.")
     finally:
         connector.shutdown()
 

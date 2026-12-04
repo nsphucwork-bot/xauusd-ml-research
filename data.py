@@ -1,4 +1,4 @@
-"""Tải dữ liệu lịch sử, lưu Parquet."""
+"""Download bar history from MT5 to Parquet (timestamps are broker server time)."""
 import MetaTrader5 as mt5
 import pandas as pd
 import config
@@ -12,32 +12,34 @@ TF_MAP = {
 
 
 def to_df(rates) -> pd.DataFrame:
+    """Convert MT5 rates to a de-duplicated, time-sorted frame."""
     df = pd.DataFrame(rates)
-    # Lưu ý: đây là GIỜ SERVER của broker, chưa phải UTC (xử lý ở Ngày 2)
     df["time"] = pd.to_datetime(df["time"], unit="s")
     return df.drop_duplicates("time").sort_values("time").reset_index(drop=True)
 
 
 def download_history(symbol: str, timeframe: str, n_bars: int) -> pd.DataFrame:
+    """Download up to n_bars, halving the request until the broker accepts it."""
     tf = TF_MAP[timeframe]
     n = n_bars
     while n >= 1000:
         rates = mt5.copy_rates_from_pos(symbol, tf, 0, n)
         if rates is not None and len(rates) > 0:
             return to_df(rates)
-        print(f"Tải {n} nến thất bại ({mt5.last_error()}), thử {n // 2}...")
+        print(f"Download of {n} bars failed ({mt5.last_error()}), trying {n // 2}...")
         n //= 2
-    raise RuntimeError("Không tải được dữ liệu. Mở chart XAUUSD trong MT5 và cuộn về quá khứ để nạp dữ liệu.")
+    raise RuntimeError("Download failed. Open a gold chart in MT5 and scroll back to load history.")
 
 
 def check_quality(df: pd.DataFrame, timeframe: str) -> None:
+    """Print row count, gaps, duplicates and missing values."""
     step = pd.Timedelta(minutes={"M1": 1, "M5": 5, "M15": 15, "M30": 30,
                                  "H1": 60, "H4": 240, "D1": 1440}[timeframe])
     gaps = df["time"].diff().dropna()
     big = gaps[gaps > step * 1.5]
-    print(f"Số nến: {len(df)} | Từ {df['time'].iloc[0]} đến {df['time'].iloc[-1]}")
-    print(f"Số khoảng trống > 1 nến: {len(big)} (đa số là cuối tuần/nghỉ lễ)")
-    print(f"Timestamp trùng: {df['time'].duplicated().sum()} | NaN: {int(df.isna().sum().sum())}")
+    print(f"Bars: {len(df)} | from {df['time'].iloc[0]} to {df['time'].iloc[-1]}")
+    print(f"Gaps longer than one bar: {len(big)} (mostly weekends and holidays)")
+    print(f"Duplicate timestamps: {df['time'].duplicated().sum()} | NaN: {int(df.isna().sum().sum())}")
 
 
 if __name__ == "__main__":
@@ -49,6 +51,6 @@ if __name__ == "__main__":
         check_quality(df, config.TIMEFRAME)
         path = config.DATA_DIR / f"{config.SYMBOL}_{config.TIMEFRAME}.parquet"
         df.to_parquet(path, index=False)
-        print(f"Đã lưu: {path}")
+        print(f"Saved: {path}")
     finally:
         connector.shutdown()

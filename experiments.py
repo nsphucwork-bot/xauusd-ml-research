@@ -1,13 +1,7 @@
-"""Giai đoạn nghiên cứu: so sánh khung thời gian và chân trời dự báo theo MỘT giao thức cố định.
+"""Grid of timeframes x horizons: select on validation, report on test.
 
-Phiên bản v2 (sửa luật khoảng trống, chi phí động theo spread thực). Giao thức (khai báo TRƯỚC khi xem kết quả test):
-  1. Mỗi cấu hình (khung thời gian x chân trời) dùng cùng pipeline: clean -> features -> labels -> chia theo thời gian.
-  2. Ngưỡng xác suất và bộ lọc biến động chỉ được chọn trên tập VALIDATION.
-  3. Cấu hình được chọn = cấu hình có thống kê t của lãi/lệnh (sau chi phí) cao nhất trên validation.
-  4. Tập TEST chỉ dùng để báo cáo. Kèm: khoảng tin cậy bootstrap, kiểm định hoán vị (p-value),
-     hiệu chỉnh đa so sánh (Bonferroni), độ nhạy chi phí, walk-forward nhiều cửa sổ, phân tích theo phiên.
-Chạy:  python experiments.py            (đầy đủ)
-       python experiments.py --quick    (nhanh, để thử)"""
+Usage: python experiments.py [--quick]
+"""
 import argparse
 import contextlib
 import io
@@ -39,29 +33,25 @@ from signals import predict_probs, probs_to_signal
 warnings.filterwarnings("ignore")
 
 RES_DIR = config.BASE_DIR / "results"
-RULE = {"M15": "15min", "H1": "1h"}            # M5 dùng nguyên dữ liệu gốc
-RMIN_GRID = [0.0, 3.0, 5.0, 8.0]               # bộ lọc: chỉ vào lệnh khi (khoảng SL/TP) >= RMIN x chi phí
+RULE = {"M15": "15min", "H1": "1h"}            # M5 is the raw data
+EXPECTED_BARS = {"M15": 3, "H1": 12}           # M5 bars required in a complete resampled bar
+RMIN_GRID = [0.0, 3.0, 5.0, 8.0]               # trade only if SL/TP distance >= rmin x current cost
 COST_GRID = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5]
-MIN_TRADES_SEL = 20                            # số lệnh tối thiểu trên validation để được xét
-SESSION_NAMES = {0: "Á (0-7h)", 1: "Âu (7-13h)", 2: "Mỹ (13-21h)", 3: "Cuối ngày (21-24h)"}
+MIN_TRADES_SEL = 20                            # minimum validation trades for a candidate
+DYNAMIC_COST = None                            # run_backtest: per-bar spread plus slippage
+SESSION_NAMES = {0: "Asia (00-07 UTC)", 1: "London (07-13 UTC)",
+                 2: "New York (13-21 UTC)", 3: "Late (21-24 UTC)"}   # fixed UTC hours; ignores DST
 MODELS = ["LogReg", "LightGBM"]
 
 
-# ------------------------------------------------------------------ tiện ích
-def get_cost():
-    """v2: None = chi phí ĐỘNG theo spread thực của từng nến (xem backtest.py)."""
-    return None
-
-
 def typical_cost(raw: pd.DataFrame) -> float:
-    """Chi phí điển hình mỗi lệnh (USD/oz) chỉ để vẽ đường tham chiếu: spread trung vị + trượt giá."""
-    return float(raw["spread"].median() * params.POINT + params.SLIPPAGE_PRICE)
+    """Return median spread plus slippage in USD/oz (reference line for figures)."""
+    return float(raw["spread"].median() * params.POINT + params.SLIPPAGE_ROUND_TRIP)
 
 
 @contextmanager
 def settings(tf: str, horizon: int):
-    """Tạm đổi tham số toàn cục để dùng lại ĐÚNG code của các ngày trước.
-    Ngưỡng nhãn = SL = TP = sqrt(horizon/12) x ATR: giữ xác suất 'chạm ngưỡng' xấp xỉ nhau giữa các chân trời."""
+    """Temporarily set timeframe and horizon; label threshold, SL and TP scale as sqrt(horizon/12) x ATR."""
     old = (config.TIMEFRAME, params.HORIZON_BARS, params.ATR_K, params.SL_ATR, params.TP_ATR)
     k = math.sqrt(horizon / 12)
     config.TIMEFRAME, params.HORIZON_BARS, params.ATR_K, params.SL_ATR, params.TP_ATR = tf, horizon, k, k, k
@@ -71,12 +61,8 @@ def settings(tf: str, horizon: int):
         config.TIMEFRAME, params.HORIZON_BARS, params.ATR_K, params.SL_ATR, params.TP_ATR = old
 
 
-EXPECTED_BARS = {"M15": 3, "H1": 12}   # số nến M5 con phải có trong mỗi nến gộp
-
-
 def resample(raw: pd.DataFrame, tf: str) -> pd.DataFrame:
-    """Gộp M5 -> M15/H1. v2: chỉ giữ nến gộp ĐỦ số nến con (bar_count), loại nến thiếu dữ liệu.
-    Lưu ý: nến gộp cuối cùng thường chưa đủ nến con nên bị loại ở đây, và clean() lại bỏ thêm 1 nến cuối (ảnh hưởng không đáng kể)."""
+    """Resample M5 bars to tf, keeping only bars with the full count of M5 sub-bars."""
     if tf == "M5":
         return raw
     g = raw.set_index("time").resample(RULE[tf], label="left", closed="left")
@@ -89,17 +75,18 @@ def resample(raw: pd.DataFrame, tf: str) -> pd.DataFrame:
 
 
 def resample_report(raw: pd.DataFrame, tfs) -> None:
+    """Print how many resampled bars are dropped as incomplete."""
     for tf in tfs:
         if tf == "M5":
             continue
         cnt = raw.set_index("time").resample(RULE[tf], label="left", closed="left")["open"].count()
         cnt = cnt[cnt > 0]
         bad = int((cnt != EXPECTED_BARS[tf]).sum())
-        print(f"Kiểm tra bar_count {tf}: {len(cnt)} nến gộp, loại {bad} nến thiếu nến con ({bad / max(len(cnt), 1):.2%})")
+        print(f"bar_count check {tf}: {len(cnt)} resampled bars, {bad} incomplete dropped ({bad / max(len(cnt), 1):.2%})")
 
 
 def prepare(raw: pd.DataFrame, tf: str):
-    """Gọi bên trong settings(). Trả về (df đã clean, dataset có feature + nhãn)."""
+    """Inside settings(): return (cleaned bars, dataset with features and labels)."""
     with contextlib.redirect_stdout(io.StringIO()):
         df = clean(resample(raw, tf))
     feats = build_features(df)
@@ -119,6 +106,7 @@ def split3(data: pd.DataFrame, purge: int):
 
 
 def tstat(x) -> float:
+    """Return the one-sample t-statistic of x (-inf if undefined)."""
     x = np.asarray(x, float)
     if len(x) < 2 or x.std(ddof=1) == 0:
         return -np.inf
@@ -126,19 +114,22 @@ def tstat(x) -> float:
 
 
 def frame(ds: pd.DataFrame, sig: np.ndarray) -> pd.DataFrame:
+    """Return the signal frame expected by run_backtest."""
     return pd.DataFrame({"time": ds["time"].values, "signal": sig, "atr": ds["atr"].values})
 
 
 def make_signal(P: np.ndarray, ds: pd.DataFrame, thr: float, rmin: float, cost: float) -> np.ndarray:
+    """Return signals from probabilities, dropping those whose barrier is below rmin x current cost."""
     sig = probs_to_signal(P, thr)
-    barrier = params.SL_ATR * ds["atr"].values            # khoảng cách SL/TP (USD/oz)
-    # v2: chi phí tại thời điểm ra tín hiệu = spread của nến tín hiệu (đã biết lúc quyết định) + trượt giá
-    c_now = np.maximum(ds["spread"].values.astype(float), params.SPREAD_FLOOR_POINTS) * params.POINT + params.SLIPPAGE_PRICE
-    sig[barrier / c_now < rmin] = 0                       # lọc: bỏ tín hiệu khi biến động quá nhỏ so với chi phí
+    barrier = params.SL_ATR * ds["atr"].values            # SL/TP distance in USD/oz
+    # the filter uses the signal bar's spread, which is known at decision time
+    c_now = np.maximum(ds["spread"].values.astype(float), params.SPREAD_FLOOR_POINTS) * params.POINT + params.SLIPPAGE_ROUND_TRIP
+    sig[barrier / c_now < rmin] = 0
     return sig
 
 
-def summarize(trades: pd.DataFrame, cost: float) -> dict:
+def summarize(trades: pd.DataFrame) -> dict:
+    """Return trade metrics including gross and net expectancy and the t-statistic."""
     m = metrics(trades)
     n = m["trades"]
     m["gross_per_trade"] = (trades["pnl"] + trades["cost"]).mean() if n else np.nan
@@ -149,7 +140,7 @@ def summarize(trades: pd.DataFrame, cost: float) -> dict:
 
 
 def select_params(P_val, va, df, cost):
-    """Chọn (ngưỡng, bộ lọc) trên VALIDATION theo thống kê t. Trả về (thr, rmin, dùng_phương_án_dự_phòng)."""
+    """Pick (thr, rmin) by validation t-statistic; the third value flags the fallback (too few trades)."""
     best, fb = None, None
     for thr in params.THR_GRID:
         for rmin in RMIN_GRID:
@@ -165,7 +156,7 @@ def select_params(P_val, va, df, cost):
 
 
 def aucs(P: np.ndarray, y: np.ndarray):
-    """auc_vol: nhận ra nến 'đi ngang' (dự báo biến động). auc_dir: đoán hướng giữa các nến có biến động."""
+    """Return (flat-vs-active AUC, up-vs-down AUC among non-flat rows)."""
     flat = (y == 1).astype(int)
     auc_vol = roc_auc_score(flat, P[:, 1]) if 0 < flat.sum() < len(flat) else np.nan
     nz = y != 1
@@ -183,6 +174,7 @@ def fit_model(name: str, tr, va):
 
 
 def ema_cross_signal(ds):
+    """Return +1/-1 on EMA10/EMA20 crossovers."""
     x = ds["ema10_20"]
     prev = x.shift(1)
     sig = np.zeros(len(ds), dtype=int)
@@ -191,10 +183,8 @@ def ema_cross_signal(ds):
     return sig
 
 
-# ------------------------------------------------------------------ baseline, khoảng tin cậy, độ nhạy
 def hour_lookup_probs(tr: pd.DataFrame, ds: pd.DataFrame, alpha: float = 1.0) -> np.ndarray:
-    """Baseline 'bảng tra biến động theo giờ': P(lớp | giờ UTC) đếm trên TRAIN (làm mượt Laplace).
-    Cột theo thứ tự [-1, 0, +1]. Không dùng feature nào khác ngoài giờ trong ngày."""
+    """Return P(class | UTC hour) counted on train with Laplace smoothing; columns are [-1, 0, +1]."""
     y = (tr["label"] + 1).astype(int).values
     h_tr = tr["time"].dt.hour.values
     counts = np.full((24, 3), alpha)
@@ -205,8 +195,7 @@ def hour_lookup_probs(tr: pd.DataFrame, ds: pd.DataFrame, alpha: float = 1.0) ->
 
 
 def block_ci(P, y, block, n_boot, seed=params.SEEDS["auc_boot"]):
-    """Circular block bootstrap cho AUC: lấy từng khối hàng liên tiếp để giữ tương quan do nhãn chồng lấn.
-    Lưu ý: không bắt được khác biệt xu hướng giữa giai đoạn train và test, nên vẫn có thể hơi lạc quan."""
+    """Return circular block-bootstrap 95% CIs for volatility and direction AUC (rows overlap)."""
     rng = np.random.default_rng(seed)
     n = len(y)
     nb = int(np.ceil(n / block))
@@ -222,7 +211,7 @@ def block_ci(P, y, block, n_boot, seed=params.SEEDS["auc_boot"]):
 
 
 def block_mean_ci(x, block, n_boot, seed=params.SEEDS["trade_boot"]):
-    """Circular block bootstrap cho trung bình lãi/lệnh (khối gồm vài lệnh liên tiếp)."""
+    """Return the circular block-bootstrap 95% CI for mean PnL per trade."""
     x = np.asarray(x, float)
     n = len(x)
     if n < 2:
@@ -237,7 +226,7 @@ def block_mean_ci(x, block, n_boot, seed=params.SEEDS["trade_boot"]):
 
 
 def sensitivity_min_trades(table: pd.DataFrame, thresholds=(20, 50, 100)) -> pd.DataFrame:
-    """Chọn lại cấu hình trên validation với các ngưỡng số lệnh tối thiểu khác nhau: kết quả chọn có ổn định không?"""
+    """Re-select the configuration on validation under several minimum trade counts."""
     v = table[(table.split == "val") & table.strategy.isin(MODELS)]
     te = table[table.split == "test"].set_index(["tf", "horizon", "strategy"])
     rows = []
@@ -254,11 +243,11 @@ def sensitivity_min_trades(table: pd.DataFrame, thresholds=(20, 50, 100)) -> pd.
     return pd.DataFrame(rows)
 
 
-# ------------------------------------------------------------------ giai đoạn 1: quét cấu hình
 def process_config(raw, tf, h, ci_boot):
+    """Return result rows and fitted models for one timeframe and horizon."""
     rows, store = [], {}
     with settings(tf, h) as k:
-        cost = get_cost()
+        cost = DYNAMIC_COST
         df, data = prepare(raw, tf)
         tr, va, te = split3(data, h)
         flat_pct = float((data["label"] == 0).mean())
@@ -269,8 +258,8 @@ def process_config(raw, tf, h, ci_boot):
         def add_row(name, s, P, t, thr, rmin, fb):
             row = {**common, "strategy": name, "split": s, "thr": thr, "rmin": rmin, "fallback": fb}
             if t is not None:
-                row.update(summarize(t, cost))
-                if s == "test" and len(t) >= 2:                    # v2: KTC block-bootstrap cho MỌI cấu hình
+                row.update(summarize(t))
+                if s == "test" and len(t) >= 2:
                     row["gross_lo"], row["gross_hi"] = block_mean_ci((t["pnl"] + t["cost"]).values, 5, ci_boot)
                     row["net_lo"], row["net_hi"] = block_mean_ci(t["pnl"].values, 5, ci_boot)
             if P is not None:
@@ -290,18 +279,17 @@ def process_config(raw, tf, h, ci_boot):
                 add_row(name, s, P[s], t, thr, rmin, fb)
             store[(tf, h, name)] = dict(model=m, P_val=P["val"], P_test=P["test"], thr=thr, rmin=rmin)
 
-        for s, d in (("val", va), ("test", te)):                       # baseline chất lượng: bảng tra biến động theo giờ
+        for s, d in (("val", va), ("test", te)):                       # forecast baseline
             add_row("HourLookup", s, hour_lookup_probs(tr, d), None, np.nan, np.nan, False)
 
-        for s, d in (("val", va), ("test", te)):                       # baseline chiến lược: EMA cross
+        for s, d in (("val", va), ("test", te)):                       # strategy baseline
             t = run_backtest(df, frame(d, ema_cross_signal(d)), cost)
             add_row("EMA cross", s, None, t, np.nan, 0.0, False)
     return rows, store
 
 
-# ------------------------------------------------------------------ thống kê
 def perm_test(df, te, sig, n_perm, seed=params.SEEDS["perm"]):
-    """H0: tín hiệu không mang thông tin về HƯỚNG giá. Giữ nguyên thời điểm có tín hiệu, gán hướng ngẫu nhiên."""
+    """Return (observed gross PnL/trade, null draws, p): same signal times, random directions."""
     rng = np.random.default_rng(seed)
     obs_trades = run_backtest(df, frame(te, sig), 0.0)
     obs = obs_trades["pnl"].mean()
@@ -319,6 +307,7 @@ def perm_test(df, te, sig, n_perm, seed=params.SEEDS["perm"]):
 
 
 def walk_forward(data, df, name, cost, n_folds):
+    """Refit, re-select and trade over expanding windows; labels are purged by one horizon."""
     n, purge = len(data), params.HORIZON_BARS
     edges = np.linspace(int(n * 0.5), n, n_folds + 1).astype(int)
     out, all_tr = [], []
@@ -338,8 +327,8 @@ def walk_forward(data, df, name, cost, n_folds):
     return pd.DataFrame(out), pd.concat(all_tr, ignore_index=True)
 
 
-# ------------------------------------------------------------------ hình (English labels)
 def fig_timeframes(table, ref_cost):
+    """Save gross PnL per trade by configuration."""
     d = table[(table.strategy == "LightGBM")].copy()
     d["cfg"] = d["tf"] + "/" + d["horizon"].astype(str)
     cfgs = list(dict.fromkeys(d["cfg"]))
@@ -362,6 +351,7 @@ def fig_timeframes(table, ref_cost):
 
 
 def fig_auc(table):
+    """Save test AUCs against the HourLookup baseline."""
     d = table[(table.strategy == "LightGBM") & (table.split == "test")].copy()
     k = table[(table.strategy == "HourLookup") & (table.split == "test")].set_index(["tf", "horizon"])
     d["cfg"] = d["tf"] + "/" + d["horizon"].astype(str)
@@ -383,12 +373,12 @@ def fig_auc(table):
     plt.close(fig)
 
 
-# ------------------------------------------------------------------ giai đoạn 2: phân tích sâu cấu hình được chọn
 def final_stage(raw, store, best, table, n_cand, args, sens=None):
+    """Run test-set diagnostics for the selected configuration; write tables, figures and summary.md."""
     tf, h, name = best["tf"], int(best["horizon"]), best["strategy"]
     out = {"tf": tf, "horizon": h, "strategy": name, "n_candidates": n_cand}
     with settings(tf, h) as k:
-        cost = get_cost()
+        cost = DYNAMIC_COST
         df, data = prepare(raw, tf)
         tr, va, te = split3(data, h)
         S = store[(tf, h, name)]
@@ -397,7 +387,7 @@ def final_stage(raw, store, best, table, n_cand, args, sens=None):
         n = len(trades)
         out.update(thr=S["thr"], rmin=S["rmin"], atr_k=round(k, 3), val_tstat=float(best["tstat"]), test_trades=n)
         if n < 2:
-            return out, "Quá ít lệnh trên tập test để kiểm định."
+            return out, "Too few test trades to analyse."
 
         mean_cost = float(trades["cost"].mean())
         net, gross = trades["pnl"].values, trades["pnl"].values + trades["cost"].values
@@ -417,7 +407,7 @@ def final_stage(raw, store, best, table, n_cand, args, sens=None):
         sess = trades.assign(session=trades["entry_time"].dt.hour.map(lambda x: 0 if x < 7 else 1 if x < 13 else 2 if x < 21 else 3))
         sess_tab = (sess.assign(gross=sess["pnl"] + sess["cost"])
                     .groupby("session").agg(trades=("pnl", "size"), gross_per_trade=("gross", "mean"), net_per_trade=("pnl", "mean")))
-        sess_tab.index = [SESSION_NAMES[i] for i in sess_tab.index]
+        sess_tab.index = pd.Index([SESSION_NAMES[i] for i in sess_tab.index], name="session")
         sess_tab.to_csv(RES_DIR / "session_breakdown.csv")
 
         cs = pd.DataFrame({"cost": COST_GRID, "net_per_trade": [gross.mean() - c for c in COST_GRID]})
@@ -430,7 +420,6 @@ def final_stage(raw, store, best, table, n_cand, args, sens=None):
         out["wf_net_total"] = float(wf["net_total"].sum())
         out["wf_gross_per_trade"] = float((wf_tr["pnl"] + wf_tr["cost"]).mean()) if len(wf_tr) else float("nan")
 
-        # ---- hình (English labels)
         fig, ax = plt.subplots(figsize=(9, 4))
         ax.plot(trades["exit_time"], (trades["pnl"] + trades["cost"]).cumsum(), label="gross (before costs)", color="#2a9d8f")
         ax.plot(trades["exit_time"], trades["pnl"].cumsum(), label="net (after costs)", color="#e76f51")
@@ -488,57 +477,73 @@ def final_stage(raw, store, best, table, n_cand, args, sens=None):
     extra_lines = []
     if len(lk) and len(lg):
         lk, lg = lk.iloc[0], lg.iloc[0]
-        extra_lines.append(f"- So với bảng tra biến động theo giờ (test): logloss {lg['logloss']:.4f} so với {lk['logloss']:.4f}; "
-                           f"AUC biến động {lg['auc_vol']:.3f} so với {lk['auc_vol']:.3f}; AUC hướng {lg['auc_dir']:.3f} so với {lk['auc_dir']:.3f}")
+        extra_lines.append(f"- Against HourLookup (test): log loss {lg['logloss']:.4f} vs {lk['logloss']:.4f}; "
+                           f"volatility AUC {lg['auc_vol']:.3f} vs {lk['auc_vol']:.3f}; direction AUC {lg['auc_dir']:.3f} vs {lk['auc_dir']:.3f}")
     if sens is not None and len(sens):
         parts = []
         for _, r in sens.iterrows():
-            parts.append(f">= {int(r['min_trades'])} lệnh: " + ("không có ứng viên" if r["n_candidates"] == 0 else
-                         f"{r['chosen']} (test {int(r['test_trades'])} lệnh, lãi/lệnh sau chi phí {r['test_net']:.2f})"))
-        extra_lines.append("- Độ nhạy theo số lệnh tối thiểu (chọn trên validation): " + "; ".join(parts))
+            parts.append(f">= {int(r['min_trades'])} trades: " + ("no candidate" if r["n_candidates"] == 0 else
+                         f"{r['chosen']} (test {int(r['test_trades'])} trades, net per trade {r['test_net']:.2f})"))
+        extra_lines.append("- Sensitivity to the minimum validation trade count: " + "; ".join(parts))
 
-    # ---- kết luận tự động, trung thực
     evidence = out["perm_p_adj"] < 0.05 and out["net_ci"][0] > 0
     lines = [
-        f"# Tóm tắt thí nghiệm (tự sinh)\n",
-        f"- Số cấu hình ứng viên được xét: **{n_cand}** (khung thời gian x chân trời x mô hình)",
-        f"- Cấu hình chọn trên validation: **{name}, {tf}, chân trời {h} nến**, ngưỡng {out['thr']}, bộ lọc biến động {out['rmin']}",
-        f"- Thống kê t trên validation: {out['val_tstat']:.2f}",
-        f"- Tập test: **{n} lệnh**; lãi/lệnh trước chi phí {out['gross_per_trade']:.3f} "
-        f"(KTC 95%: {out['gross_ci'][0]:.3f} đến {out['gross_ci'][1]:.3f}) USD/oz",
-        f"- Lãi/lệnh sau chi phí (động, trung bình {mean_cost:.2f}): {out['net_per_trade']:.3f} (KTC 95%: {out['net_ci'][0]:.3f} đến {out['net_ci'][1]:.3f})",
-        f"- Chi phí hòa vốn: {out['breakeven_cost']:.3f} USD/oz",
-        f"- Kiểm định hoán vị (hướng giá): p = {out['perm_p']:.4f}; sau hiệu chỉnh Bonferroni x{n_cand}: p = {out['perm_p_adj']:.4f}",
-        f"- Walk-forward: {out['wf_pos_folds']}/{out['wf_folds']} cửa sổ có lãi sau chi phí; tổng {out['wf_net_total']:.2f} USD/oz",
-        f"- AUC nhận ra nến đi ngang (biến động): {out['auc_vol']:.3f} (KTC {out['auc_vol_ci'][0]:.3f} đến {out['auc_vol_ci'][1]:.3f})",
-        f"- AUC đoán hướng giá: {out['auc_dir']:.3f} (KTC {out['auc_dir_ci'][0]:.3f} đến {out['auc_dir_ci'][1]:.3f})",
+        "# Experiment summary (generated)\n",
+        f"- Candidates eligible for selection: **{n_cand}** (timeframe x horizon x model)",
+        f"- Selected on validation: **{name}, {tf}, horizon {h} bars**, threshold {out['thr']}, volatility filter {out['rmin']}",
+        f"- Validation t-statistic: {out['val_tstat']:.2f}",
+        f"- Test: **{n} trades**; gross trading expectancy {out['gross_per_trade']:.3f} "
+        f"(95% CI {out['gross_ci'][0]:.3f} to {out['gross_ci'][1]:.3f}) USD/oz",
+        f"- Net trading expectancy (mean transaction-cost drag {mean_cost:.2f}): {out['net_per_trade']:.3f} "
+        f"(95% CI {out['net_ci'][0]:.3f} to {out['net_ci'][1]:.3f})",
+        f"- Break-even cost: {out['breakeven_cost']:.3f} USD/oz",
+        f"- Direction permutation test: p = {out['perm_p']:.4f}; Bonferroni x{n_cand}: p = {out['perm_p_adj']:.4f}",
+        f"- Walk-forward: {out['wf_pos_folds']}/{out['wf_folds']} windows with positive net PnL; total {out['wf_net_total']:.2f} USD/oz",
+        f"- Volatility AUC (flat vs. active): {out['auc_vol']:.3f} (95% CI {out['auc_vol_ci'][0]:.3f} to {out['auc_vol_ci'][1]:.3f})",
+        f"- Direction AUC: {out['auc_dir']:.3f} (95% CI {out['auc_dir_ci'][0]:.3f} to {out['auc_dir_ci'][1]:.3f})",
         *extra_lines,
         "",
-        "## Kết luận",
-        ("Có bằng chứng thống kê về lợi thế sau chi phí trên tập test. Cần kiểm chứng thêm trên dữ liệu mới (demo) trước khi tin."
+        "## Conclusion",
+        ("The test period shows statistical evidence of a net edge; it still needs confirmation on new data."
          if evidence else
-         "**Không có bằng chứng thống kê về lợi thế sau chi phí** (khoảng tin cậy chứa 0 hoặc p sau hiệu chỉnh không đạt 0.05). "
-         "Đây là kết luận hợp lệ cho bài toán này."),
+         "**No statistical evidence of a net edge** (the confidence interval includes zero or the adjusted p-value is not below 0.05)."),
         "",
-        "Giới hạn: block-bootstrap không bắt được khác biệt xu hướng giữa giai đoạn train và test nên vẫn có thể lạc quan; "
-        "một mã (XAUUSD), một broker, một giai đoạn; "
-        "Bonferroni khá thận trọng vì các ứng viên tương quan với nhau.",
+        "Limitations: the block bootstrap does not capture trend differences between train and test, so intervals may be optimistic; "
+        "one symbol, one broker, one period; Bonferroni is conservative because candidates are correlated.",
     ]
     (RES_DIR / "summary.md").write_text("\n".join(lines), encoding="utf-8")
     return out, "\n".join(lines)
 
 
-# ------------------------------------------------------------------ main
+def write_protocol(args, tfs, horizons) -> None:
+    """Write protocol.json from the constants used by this run."""
+    protocol = {
+        "version": "v2.1",
+        "lightgbm_model": "mean probability of deterministic models over seeds['ensemble']",
+        "tfs": tfs, "horizons": horizons, "split": [params.TRAIN_FRAC, params.VAL_FRAC],
+        "gap_min_hours": params.GAP_MIN_HOURS, "expected_bars": EXPECTED_BARS,
+        "cost": "dynamic", "point": params.POINT, "spread_floor_points": params.SPREAD_FLOOR_POINTS,
+        "slippage_round_trip": params.SLIPPAGE_ROUND_TRIP,
+        "thr_grid": params.THR_GRID, "rmin_grid": RMIN_GRID, "min_trades_sel": MIN_TRADES_SEL,
+        "selection_rule": "max t-stat of net PnL per trade on validation",
+        "permutations": args.perm, "trade_boot": args.boot, "auc_boot": args.auc_boot,
+        "config_ci_boot": args.ci_boot, "walk_forward_folds": args.folds,
+        "seeds": params.SEEDS,
+    }
+    (RES_DIR / "protocol.json").write_text(json.dumps(protocol, indent=2), encoding="utf-8")
+
+
 def main():
+    """Run the grid, select on validation and write all results."""
     ap = argparse.ArgumentParser()
-    ap.add_argument("--quick", action="store_true", help="Chỉ chân trời 12, ít lần lặp (để thử nhanh)")
+    ap.add_argument("--quick", action="store_true", help="horizon 12 only with few resamples")
     ap.add_argument("--tfs", default="M5,M15,H1")
     ap.add_argument("--horizons", default="6,12,24")
     ap.add_argument("--perm", type=int, default=1000)
     ap.add_argument("--boot", type=int, default=5000)
     ap.add_argument("--auc-boot", type=int, default=500, dest="auc_boot")
     ap.add_argument("--folds", type=int, default=5)
-    ap.add_argument("--ci-boot", type=int, default=300, dest="ci_boot", help="Số lần block-bootstrap cho KTC của mọi cấu hình")
+    ap.add_argument("--ci-boot", type=int, default=300, dest="ci_boot", help="bootstrap draws for per-configuration CIs")
     args = ap.parse_args()
     if args.quick:
         args.horizons, args.perm, args.boot, args.auc_boot, args.folds, args.ci_boot = "12", 200, 1000, 100, 3, 50
@@ -548,60 +553,50 @@ def main():
     RES_DIR.mkdir(exist_ok=True)
     raw = load_raw()
     sp = raw["spread"] * params.POINT
-    print(f"Dữ liệu gốc: {len(raw)} nến M5 | các cấu hình: {tfs} x {horizons}")
-    print(f"Chi phí ĐỘNG (v2): spread thực từng nến + trượt giá {params.SLIPPAGE_PRICE} | spread (USD/oz): "
-          f"trung vị {sp.median():.3f}, p05 {sp.quantile(0.05):.3f}, p95 {sp.quantile(0.95):.3f}")
+    print(f"Raw data: {len(raw)} M5 bars | grid: {tfs} x {horizons}")
+    print(f"Dynamic cost: per-bar spread + {params.SLIPPAGE_ROUND_TRIP} slippage per round trip | spread (USD/oz): "
+          f"median {sp.median():.3f}, p05 {sp.quantile(0.05):.3f}, p95 {sp.quantile(0.95):.3f}")
     zero_share = float((raw["spread"] <= 0).mean())
     if zero_share > 0.01:
-        print(f"CẢNH BÁO: {zero_share:.1%} nến có spread = 0 (có thể thiếu số liệu). Cân nhắc đặt SPREAD_FLOOR_POINTS trong params.py.")
+        print(f"WARNING: {zero_share:.1%} of bars have zero spread; consider SPREAD_FLOOR_POINTS in params.py.")
 
     resample_report(raw, tfs)
     rows, store = [], {}
     for tf in tfs:
         for h in horizons:
-            print(f"  đang chạy {tf} / chân trời {h} ...", flush=True)
+            print(f"  running {tf} / horizon {h} ...", flush=True)
             r, s = process_config(raw, tf, h, args.ci_boot)
             rows += r
             store.update(s)
     table = pd.DataFrame(rows)
     table.to_csv(RES_DIR / "experiment_table.csv", index=False)
-    json.dump({"version": "v2.1-step1",
-               "lightgbm_model": "mean probability of deterministic models over seeds['ensemble']",
-               "changes_vs_v1": ["gap rule: only gaps >= GAP_MIN_HOURS are excluded (daily 1h break allowed)",
-                                 "dynamic cost = bar spread x POINT + fixed slippage (long: entry bar, short: exit bar)",
-                                 "resample keeps only complete bars (M15: 3 sub-bars, H1: 12 sub-bars)",
-                                 "added HourLookup baseline, min-trades sensitivity (20/50/100), block-bootstrap CI for all configs"],
-               "gap_min_hours": params.GAP_MIN_HOURS, "point": params.POINT, "slippage": params.SLIPPAGE_PRICE,
-               "tfs": tfs, "horizons": horizons, "rmin_grid": RMIN_GRID, "thr_grid": params.THR_GRID,
-               "min_trades_sel": MIN_TRADES_SEL, "cost": "dynamic", "split": [params.TRAIN_FRAC, params.VAL_FRAC],
-               "selection_rule": "max t-stat of net pnl/trade on validation; test reported once",
-               "seeds": params.SEEDS}, open(RES_DIR / "protocol.json", "w"), indent=2)
+    write_protocol(args, tfs, horizons)
     write_manifest(RES_DIR)
 
     sens = sensitivity_min_trades(table)
     sens.to_csv(RES_DIR / "min_trades_sensitivity.csv", index=False)
-    print("\n===== ĐỘ NHẠY THEO SỐ LỆNH TỐI THIỂU (chọn trên validation, báo cáo test) =====")
+    print("\n===== SENSITIVITY TO MINIMUM TRADES (selected on validation, reported on test) =====")
     print(sens.round(3).to_string(index=False))
 
     show = ["tf", "horizon", "strategy", "split", "thr", "rmin", "trades", "gross_per_trade", "net_per_trade", "auc_vol", "auc_dir", "logloss"]
-    print("\n===== BẢNG KẾT QUẢ (USD/oz; gross = trước chi phí) =====")
+    print("\n===== RESULTS (USD/oz; gross = before costs) =====")
     print(table[table.strategy != "EMA cross"][show].round(3).to_string(index=False))
-    print("\n(HourLookup = baseline chỉ dùng giờ trong ngày; không có cột lệnh vì chỉ để so chất lượng dự báo)")
+    print("\n(HourLookup uses only the hour of day and is a forecast baseline, so it has no trades)")
 
     fig_timeframes(table, typical_cost(raw))
     fig_auc(table)
 
     cand = table[(table.split == "val") & table.strategy.isin(MODELS) & (table.trades >= MIN_TRADES_SEL)]
     if cand.empty:
-        print("\nKhông cấu hình nào đủ số lệnh trên validation để xét. Hạ MIN_TRADES_SEL hoặc dùng nhiều dữ liệu hơn.")
+        print("\nNo configuration has enough validation trades; lower MIN_TRADES_SEL or use more data.")
         return
     best = cand.sort_values("tstat", ascending=False).iloc[0]
-    print(f"\nCấu hình chọn trên VALIDATION: {best['strategy']} {best['tf']} chân trời {int(best['horizon'])} "
-          f"(t = {best['tstat']:.2f}). Đang phân tích sâu trên test ...", flush=True)
+    print(f"\nSelected on VALIDATION: {best['strategy']} {best['tf']} horizon {int(best['horizon'])} "
+          f"(t = {best['tstat']:.2f}). Analysing on test ...", flush=True)
     out, text = final_stage(raw, store, best, table, len(cand), args, sens)
     print("\n" + text)
     json.dump(out, open(RES_DIR / "chosen.json", "w"), indent=2, default=lambda o: o.item() if hasattr(o, "item") else str(o))
-    print(f"\nĐã lưu bảng, hình và tóm tắt vào thư mục: {RES_DIR}")
+    print(f"\nSaved tables, figures and summary to {RES_DIR}")
 
 
 if __name__ == "__main__":

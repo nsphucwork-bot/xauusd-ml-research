@@ -1,6 +1,4 @@
-"""Backtest đơn giản có chi phí. Mỗi lần chỉ giữ 1 lệnh.
-Tín hiệu ở nến t -> vào lệnh ở GIÁ MỞ nến t+1 -> thoát khi chạm SL/TP hoặc sau HORIZON_BARS nến.
-Nếu SL và TP cùng nằm trong một nến, giả định SL chạm trước (thận trọng)."""
+"""Bar-based backtest with one open position: enter at the next open, exit on SL/TP or after the horizon."""
 import numpy as np
 import pandas as pd
 import params
@@ -9,16 +7,16 @@ TRADE_COLS = ["entry_time", "exit_time", "dir", "entry", "exit", "pnl", "reason"
 
 
 def run_backtest(df: pd.DataFrame, sig: pd.DataFrame, cost) -> pd.DataFrame:
-    """df: dữ liệu đã clean (toàn bộ). sig: DataFrame có cột time, signal (-1/0/1), atr.
-    cost: số (USD/oz mỗi lệnh, cố định) HOẶC None = chi phí ĐỘNG theo spread thực của từng nến (v2):
-      nến MT5 tính theo giá Bid, nên lệnh MUA trả spread của nến vào lệnh (mua ở Ask),
-      lệnh BÁN trả spread của nến thoát lệnh (đóng ở Ask); cộng trượt giá cố định SLIPPAGE_PRICE.
-    Cột 'cost' của kết quả là chi phí đã trừ cho từng lệnh."""
+    """Return one row per trade from cleaned bars and a (time, signal, atr) frame.
+
+    cost: fixed USD/oz per trade, or None for the bar spread (entry bar for longs, exit bar for shorts)
+    plus SLIPPAGE_ROUND_TRIP. If SL and TP fall in the same bar, SL is assumed first.
+    """
     n_h = params.HORIZON_BARS
     dynamic = cost is None
     if dynamic:
         if "spread" not in df.columns:
-            raise ValueError("Chi phí động cần cột spread trong dữ liệu")
+            raise ValueError("Dynamic cost needs a spread column")
         sp = np.maximum(df["spread"].values.astype(float), params.SPREAD_FLOOR_POINTS) * params.POINT
     o, h, l, c = (df[k].values for k in ("open", "high", "low", "close"))
     gap = df["gap_before"].values
@@ -49,7 +47,7 @@ def run_backtest(df: pd.DataFrame, sig: pd.DataFrame, cost) -> pd.DataFrame:
                 if l[j] <= entry - tp:
                     exit_price, exit_i, reason = min(entry - tp, o[j]), j, "TP"
                     break
-        c_trade = (sp[p + 1] if s == 1 else sp[exit_i]) + params.SLIPPAGE_PRICE if dynamic else cost
+        c_trade = (sp[p + 1] if s == 1 else sp[exit_i]) + params.SLIPPAGE_ROUND_TRIP if dynamic else cost
         pnl = s * (exit_price - entry) - c_trade
         trades.append((times[p + 1], times[exit_i], int(s), entry, exit_price, pnl, reason, c_trade))
         next_free = exit_i
@@ -60,7 +58,7 @@ def run_backtest(df: pd.DataFrame, sig: pd.DataFrame, cost) -> pd.DataFrame:
 
 
 def metrics(trades: pd.DataFrame) -> dict:
-    """Đơn vị tiền: USD trên 1 oz (giá vàng). Nhân với khối lượng thực tế nếu muốn ra USD."""
+    """Return trade statistics in USD per ounce."""
     if len(trades) == 0:
         return dict(trades=0, win_rate=np.nan, profit_factor=np.nan, avg_pnl=np.nan,
                     total_net=0.0, max_dd=0.0, sharpe_d=np.nan)

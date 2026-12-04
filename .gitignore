@@ -5,3 +5,4 @@ venv/
 __pycache__/
 STOP.txt
 .env
+results_golden/
