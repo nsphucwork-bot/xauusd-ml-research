@@ -91,3 +91,14 @@ def latest_signal(model, meta: dict, m5: pd.DataFrame) -> dict:
                 p_short=float(P[0, 0]), p_flat=float(P[0, 1]), p_long=float(P[0, 2]),
                 signal=sig, atr=float(feats["atr"].iloc[-1]),
                 spread_pts=float(df["spread"].iloc[-1]), thr=meta["thr"], rmin=meta["rmin"])
+
+
+def bars_closed_since(entry_epoch, bar_open_epochs, tf_seconds: int, now_epoch) -> int:
+    """Count fully closed bars from the bar containing the entry, counting that bar.
+
+    Matches the backtest: entry at the open of bar p+1, time exit at the close of bar p+HORIZON_BARS, so a position is
+    due when this count reaches HORIZON_BARS. Bars are counted from the list of bars that exist, so breaks do not add bars.
+    A bar still forming (open + tf_seconds > now_epoch) is never counted. All times are server epoch seconds.
+    """
+    entry_bar = int(entry_epoch) - int(entry_epoch) % tf_seconds
+    return sum(1 for t in bar_open_epochs if t >= entry_bar and t + tf_seconds <= now_epoch)

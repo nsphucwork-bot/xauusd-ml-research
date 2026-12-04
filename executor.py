@@ -6,6 +6,8 @@ import MetaTrader5 as mt5
 import params
 from clean import STEP_MIN
 import config
+from data import TF_MAP
+from signals import bars_closed_since
 
 
 def assert_demo():
@@ -121,12 +123,18 @@ def close_all(symbol: str, reason: str = "close all") -> int:
 
 
 def close_if_expired(symbol: str) -> int:
-    """Close positions held for HORIZON_BARS bars, as in the backtest."""
-    max_age = params.HORIZON_BARS * STEP_MIN[config.TIMEFRAME] * 60
+    """Close positions once HORIZON_BARS bars have closed since entry, as in the backtest (bars, not clock time)."""
+    tf = TF_MAP[config.TIMEFRAME]
+    tf_seconds = STEP_MIN[config.TIMEFRAME] * 60
     now_s = server_now(symbol)
+    rates = mt5.copy_rates_from_pos(symbol, tf, 0, params.HORIZON_BARS + 3)    # includes the forming bar
+    if now_s is None or rates is None or len(rates) == 0:
+        return 0
+    opens = [int(t) for t in rates["time"]]
     n = 0
     for p in my_positions(symbol):
-        if now_s - p.time >= max_age and close_position(p, "holding period expired")["ok"]:
+        if bars_closed_since(p.time, opens, tf_seconds, now_s) >= params.HORIZON_BARS \
+                and close_position(p, "holding period expired")["ok"]:
             n += 1
     return n
 
