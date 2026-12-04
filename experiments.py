@@ -70,8 +70,12 @@ def resample_report(raw: pd.DataFrame, tfs) -> None:
         print(f"bar_count check {tf}: {len(cnt)} resampled bars, {bad} incomplete dropped ({bad / max(len(cnt), 1):.2%})")
 
 
-def prepare(raw: pd.DataFrame, tf: str):
-    """Inside settings(): return (cleaned bars, dataset with features and labels)."""
+def prepare(raw: pd.DataFrame, tf: str, require_label: bool = True):
+    """Inside settings(): return (cleaned bars, dataset with features and labels).
+
+    require_label=False keeps every row with valid features, including rows whose label window crosses a break or runs past
+    the end of the data. Training and AUCs need labels; trading rows (v2.2 evaluation and the live path) must not.
+    """
     with contextlib.redirect_stdout(io.StringIO()):
         df = clean(resample(raw, tf))
     feats = build_features(df)
@@ -79,7 +83,7 @@ def prepare(raw: pd.DataFrame, tf: str):
     base = [c for c in ["time", "open", "high", "low", "close", "tick_volume", "spread"] if c in df.columns]
     data = pd.concat([df[base], feats, lab, df[["gap_before"]]], axis=1)
     data[FEATURE_COLS] = data[FEATURE_COLS].replace([np.inf, -np.inf], np.nan)
-    data = data.dropna(subset=FEATURE_COLS + ["label", "atr"]).reset_index(drop=True)
+    data = data.dropna(subset=FEATURE_COLS + (["label"] if require_label else []) + ["atr"]).reset_index(drop=True)
     return df, data
 
 
@@ -283,10 +287,14 @@ def perm_test(df, te, sig, n_perm, seed=params.SEEDS["perm"]):
     return float(obs), null, float(p)
 
 
-def walk_forward(data, df, name, cost, n_folds):
-    """Refit, re-select and trade over expanding windows; labels are purged by one horizon."""
+def walk_forward(data, df, name, cost, n_folds, start_frac=0.5):
+    """Refit, re-select and trade over expanding windows; labels are purged by one horizon.
+
+    start_frac = 0.5 is the v2.1 layout, whose folds 3 and 4 overlap the validation window of the main split.
+    Use walk_forward_oos for folds inside the test window only.
+    """
     n, purge = len(data), params.HORIZON_BARS
-    edges = np.linspace(int(n * 0.5), n, n_folds + 1).astype(int)
+    edges = np.linspace(int(n * start_frac), n, n_folds + 1).astype(int)
     out, all_tr = [], []
     for k in range(n_folds):
         a, b = edges[k], edges[k + 1]
@@ -302,6 +310,19 @@ def walk_forward(data, df, name, cost, n_folds):
                         net_per_trade=float(t["pnl"].mean()) if len(t) else np.nan,
                         gross_per_trade=float((t["pnl"] + t["cost"]).mean()) if len(t) else np.nan))
     return pd.DataFrame(out), pd.concat(all_tr, ignore_index=True)
+
+
+def walk_forward_oos(data, df, name, cost, n_folds):
+    """Walk-forward whose folds lie inside the test window of the main split, so none overlaps its validation window."""
+    return walk_forward(data, df, name, cost, n_folds, start_frac=params.TRAIN_FRAC + params.VAL_FRAC)
+
+
+def fold_overlap(data, n_folds, start_frac, purge):
+    """Share (%) of each walk-forward fold's rows that lie inside the validation window of split3(data, purge)."""
+    n = len(data)
+    i1, i2 = int(n * params.TRAIN_FRAC), int(n * (params.TRAIN_FRAC + params.VAL_FRAC)) - purge
+    edges = np.linspace(int(n * start_frac), n, n_folds + 1).astype(int)
+    return [100.0 * max(0, min(b, i2) - max(a, i1)) / (b - a) for a, b in zip(edges[:-1], edges[1:])]
 
 
 def fig_timeframes(table, ref_cost):
