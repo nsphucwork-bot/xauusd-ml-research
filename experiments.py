@@ -16,7 +16,6 @@ import math
 import warnings
 from contextlib import contextmanager
 
-import lightgbm as lgb
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -31,10 +30,11 @@ import config
 import params
 from backtest import metrics, run_backtest
 from clean import clean, load_raw
+from ensemble import fit_ensemble
 from features import FEATURE_COLS, build_features
 from labels import make_labels
+from manifest import write_manifest
 from signals import predict_probs, probs_to_signal
-from train import make_lgbm
 
 warnings.filterwarnings("ignore")
 
@@ -175,13 +175,11 @@ def aucs(P: np.ndarray, y: np.ndarray):
 
 
 def fit_model(name: str, tr, va):
-    ytr, yva = (tr["label"] + 1).astype(int), (va["label"] + 1).astype(int)
+    """LogReg, or the seed-averaged LightGBM ensemble."""
     if name == "LogReg":
-        return make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000, C=0.1)).fit(tr[FEATURE_COLS], ytr)
-    gbm = make_lgbm()
-    gbm.fit(tr[FEATURE_COLS], ytr, eval_set=[(va[FEATURE_COLS], yva)],
-            callbacks=[lgb.early_stopping(50, verbose=False)])
-    return gbm
+        y = (tr["label"] + 1).astype(int)
+        return make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000, C=0.1)).fit(tr[FEATURE_COLS], y)
+    return fit_ensemble(tr, va)
 
 
 def ema_cross_signal(ds):
@@ -206,7 +204,7 @@ def hour_lookup_probs(tr: pd.DataFrame, ds: pd.DataFrame, alpha: float = 1.0) ->
     return P[ds["time"].dt.hour.values]
 
 
-def block_ci(P, y, block, n_boot, seed=5):
+def block_ci(P, y, block, n_boot, seed=params.SEEDS["auc_boot"]):
     """Circular block bootstrap cho AUC: lấy từng khối hàng liên tiếp để giữ tương quan do nhãn chồng lấn.
     Lưu ý: không bắt được khác biệt xu hướng giữa giai đoạn train và test, nên vẫn có thể hơi lạc quan."""
     rng = np.random.default_rng(seed)
@@ -223,7 +221,7 @@ def block_ci(P, y, block, n_boot, seed=5):
     return q(v), q(d)
 
 
-def block_mean_ci(x, block, n_boot, seed=1):
+def block_mean_ci(x, block, n_boot, seed=params.SEEDS["trade_boot"]):
     """Circular block bootstrap cho trung bình lãi/lệnh (khối gồm vài lệnh liên tiếp)."""
     x = np.asarray(x, float)
     n = len(x)
@@ -302,7 +300,7 @@ def process_config(raw, tf, h, ci_boot):
 
 
 # ------------------------------------------------------------------ thống kê
-def perm_test(df, te, sig, n_perm, seed=7):
+def perm_test(df, te, sig, n_perm, seed=params.SEEDS["perm"]):
     """H0: tín hiệu không mang thông tin về HƯỚNG giá. Giữ nguyên thời điểm có tín hiệu, gán hướng ngẫu nhiên."""
     rng = np.random.default_rng(seed)
     obs_trades = run_backtest(df, frame(te, sig), 0.0)
@@ -567,7 +565,8 @@ def main():
             store.update(s)
     table = pd.DataFrame(rows)
     table.to_csv(RES_DIR / "experiment_table.csv", index=False)
-    json.dump({"version": "v2",
+    json.dump({"version": "v2.1-step1",
+               "lightgbm_model": "mean probability of deterministic models over seeds['ensemble']",
                "changes_vs_v1": ["gap rule: only gaps >= GAP_MIN_HOURS are excluded (daily 1h break allowed)",
                                  "dynamic cost = bar spread x POINT + fixed slippage (long: entry bar, short: exit bar)",
                                  "resample keeps only complete bars (M15: 3 sub-bars, H1: 12 sub-bars)",
@@ -576,7 +575,8 @@ def main():
                "tfs": tfs, "horizons": horizons, "rmin_grid": RMIN_GRID, "thr_grid": params.THR_GRID,
                "min_trades_sel": MIN_TRADES_SEL, "cost": "dynamic", "split": [params.TRAIN_FRAC, params.VAL_FRAC],
                "selection_rule": "max t-stat of net pnl/trade on validation; test reported once",
-               "seeds": {"model": 42, "perm": 7, "boot": 1}}, open(RES_DIR / "protocol.json", "w"), indent=2)
+               "seeds": params.SEEDS}, open(RES_DIR / "protocol.json", "w"), indent=2)
+    write_manifest(RES_DIR)
 
     sens = sensitivity_min_trades(table)
     sens.to_csv(RES_DIR / "min_trades_sensitivity.csv", index=False)

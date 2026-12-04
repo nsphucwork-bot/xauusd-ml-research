@@ -5,7 +5,6 @@
 Chạy:  python extra_analysis.py            (mặc định các cấu hình 6 và 12 nến, giống lần chạy chính)"""
 import argparse
 
-import lightgbm as lgb
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -13,9 +12,9 @@ import numpy as np
 import pandas as pd
 
 import experiments as ex
+from ensemble import fit_ensemble
 from features import FEATURE_COLS
 from signals import predict_probs
-from train import make_lgbm
 
 TIME_COLS = ["hour_sin", "hour_cos", "dow", "session"]
 VARIANTS = {"toan_bo_feature": FEATURE_COLS,
@@ -48,7 +47,7 @@ def main():
             with ex.settings(tf, h):
                 df, data = ex.prepare(raw, tf)
                 tr, va, te = ex.split3(data, h)
-                ytr, yva, yte = [(d["label"] + 1).astype(int).values for d in (tr, va, te)]
+                yte = (te["label"] + 1).astype(int).values
                 # C. độ phủ theo phiên của các hàng có nhãn hợp lệ
                 sess = np.select([data["time"].dt.hour < 7, data["time"].dt.hour < 13, data["time"].dt.hour < 21], [0, 1, 2], 3)
                 share = pd.Series(sess).value_counts(normalize=True).reindex([0, 1, 2, 3]).fillna(0)
@@ -56,8 +55,7 @@ def main():
                 block = max(48, 4 * h)
                 preds = {}
                 for name, cols in VARIANTS.items():
-                    m = make_lgbm()
-                    m.fit(tr[cols], ytr, eval_set=[(va[cols], yva)], callbacks=[lgb.early_stopping(50, verbose=False)])
+                    m = fit_ensemble(tr, va, cols)
                     preds[name] = predict_probs(m, te[cols])
                 preds["bang_tra_gio"] = ex.hour_lookup_probs(tr, te)          # baseline: chỉ bảng tra theo giờ
                 for name, P in preds.items():

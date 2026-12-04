@@ -66,11 +66,13 @@ def ema_cross_signal(ds):
     return sig
 
 
-def make_lgbm(**kw):
+def make_lgbm(seed: int = params.SEEDS["model"], **kw):
+    """LightGBM 3-class classifier with deterministic, single-threaded training."""
     return lgb.LGBMClassifier(objective="multiclass", n_estimators=1000, learning_rate=0.03,
                               num_leaves=15, min_child_samples=200, subsample=0.8, subsample_freq=1,
                               colsample_bytree=0.8, reg_lambda=5.0, importance_type="gain",
-                              random_state=42, verbose=-1, **kw)
+                              random_state=seed, deterministic=True, force_col_wise=True, n_jobs=1,
+                              verbose=-1, **kw)
 
 
 def main() -> None:

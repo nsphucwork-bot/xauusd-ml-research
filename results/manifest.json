@@ -1,0 +1,43 @@
+{
+  "data_file": "XAUUSDm_M5.parquet",
+  "data_sha256": "26443f5190fc33723d237e0eec55e7c3e5f2dfcaebe8c86e58a74b2dae009b5c",
+  "python": "3.13.18",
+  "platform": "Linux-6.18.44-fc-v1252-x86_64-with-glibc2.39",
+  "machine": "x86_64",
+  "packages": {
+    "numpy": "2.5.5",
+    "pandas": "3.1.2",
+    "pyarrow": "26.0.1",
+    "lightgbm": "4.7.0",
+    "scikit-learn": "1.9.1",
+    "scipy": "1.18.1"
+  },
+  "seeds": {
+    "model": 42,
+    "perm": 7,
+    "trade_boot": 1,
+    "auc_boot": 5,
+    "ensemble": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ]
+  }
+}

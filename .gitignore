@@ -1,0 +1,7 @@
+data/
+logs/
+models/
+venv/
+__pycache__/
+STOP.txt
+.env

@@ -39,3 +39,7 @@ SPREAD_FLOOR_POINTS = 0      # Sàn spread (points) khi tính chi phí động. 
 
 # ---- v2: chống gửi trùng lệnh khi bật lại bot ----
 MAX_ENTRY_DELAY_SEC = 120    # Chỉ vào lệnh nếu tín hiệu còn "tươi": tối đa ngần này giây sau khi nến đóng (bật lại bot giữa nến thì bỏ qua)
+
+# ---- reproducibility ----
+SEEDS = {"model": 42, "perm": 7, "trade_boot": 1, "auc_boot": 5,
+         "ensemble": list(range(20))}   # LightGBM results are the average over these seeds

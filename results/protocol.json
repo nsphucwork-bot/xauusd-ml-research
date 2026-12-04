@@ -1,5 +1,6 @@
 {
-  "version": "v2",
+  "version": "v2.1-step1",
+  "lightgbm_model": "mean probability of deterministic models over seeds['ensemble']",
   "changes_vs_v1": [
     "gap rule: only gaps >= GAP_MIN_HOURS are excluded (daily 1h break allowed)",
     "dynamic cost = bar spread x POINT + fixed slippage (long: entry bar, short: exit bar)",
@@ -43,6 +44,29 @@
   "seeds": {
     "model": 42,
     "perm": 7,
-    "boot": 1
+    "trade_boot": 1,
+    "auc_boot": 5,
+    "ensemble": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ]
   }
 }
