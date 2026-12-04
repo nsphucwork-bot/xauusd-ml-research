@@ -1,5 +1,7 @@
 # Holdout protocol: frozen H1/24 LogReg on XAUUSDm
 
+> **Status: withdrawn.** This protocol was withdrawn before its start time of 2026-12-07 00:00 UTC. It never took effect, and no holdout result was computed under it. The reasons are in `RESEARCH_LOG.md`, entry 11. The tag `v2.1.2` is not moved; the withdrawal is marked by tag `v2.1.3`. A replacement protocol will be locked under a new tag. The text below is kept unchanged for the record.
+
 This protocol is locked by the annotated tag `v2.1.2`. It is in force only if the tagged commit contains `holdout/` (model files, `lock.json`, `rehearsal.txt` with a passed rehearsal) and the tag is pushed to GitHub before the start time recorded in `holdout/lock.json`. No holdout result exists when it is locked.
 
 Prepared with AI assistance: Claude (Anthropic) drafted this document and wrote the evaluator and its tests. The author chose the smallest effect of interest and its reason, the calendar limit and the gap-handling option, approved the regime definition, and takes responsibility for the locked version.

@@ -214,7 +214,7 @@ python bot.py --max-bars 3       # dry run; add --send only on a Demo account
 
 ## Future work / stricter protocol
 
-None of the steps below had been carried out when this list was written. `HOLDOUT_PROTOCOL.md`, locked with tag `v2.1.2`, now specifies steps 1 and 3 and parts of 2, 4 and 6, and states its departures from the rest. No holdout result exists yet.
+None of the steps below had been carried out when this list was written. `HOLDOUT_PROTOCOL.md`, locked with tag `v2.1.2`, specified steps 1 and 3 and parts of 2, 4 and 6; it has since been withdrawn (see "Pre-specified holdout" below). No holdout result exists.
 
 1. **Lock an untouched holdout before any design or trial.** Use only data after 2026-12-03. Before any computation on it, commit and tag, separately from results, the code, features, labels, model, seeds, thresholds, cost assumptions, decision rules and end condition. Record a data hash on export and evaluate once. Any change after seeing the result requires a new holdout.
 2. **Control multiple testing across the entire research history.** Maintain a trial register covering v1, v2, exploratory runs and all later variants. Name one primary configuration and one primary hypothesis in advance and label everything else exploratory. Fix the correction method (for example Bonferroni over the registered family, or the Deflated Sharpe Ratio) and the claim thresholds before evaluation.
@@ -225,9 +225,11 @@ None of the steps below had been carried out when this list was written. `HOLDOU
 7. **Remove known implementation dependencies before freezing.** Make gap handling identical in the backtest and the live path, using only information available at entry. Specify platform and feature precision for LightGBM in advance and verify cross-platform agreement.
 8. **Test a volatility or regime filter as a separate, pre-declared hypothesis.** Compare it with an `HourLookup` filter in the same role on the untouched holdout, requiring a net interval above zero and meeting the sample requirement in step 3.
 
-## Pre-specified holdout
+## Pre-specified holdout (withdrawn)
 
-The frozen H1/24 LogReg configuration will be evaluated on data from the first Monday after the lock (`holdout/lock.json`). The smallest effect of interest is 3 USD/oz net per trade, which requires 554 completed trades (about 13 months at the earlier trade rate), with a calendar limit of 24 months. The decision rules are in `HOLDOUT_PROTOCOL.md`. Until the end condition is met, only the number of completed trades is checked.
+**The holdout locked with `v2.1.2` was withdrawn before its start time (2026-12-07 00:00 UTC) and never took effect.** The evaluator accepted a changed lock file, a flag let it report after frozen items had changed, the net-edge permutation test used gross results, and the gap rule used information from after entry (`RESEARCH_LOG.md`, entry 11). No holdout result was computed. The text and commands below describe the withdrawn design and are kept for the record; do not run them. A corrected engine and a replacement protocol are being prepared on branch `v2.2.0-dev`.
+
+The withdrawn design evaluated the frozen H1/24 LogReg configuration on data from the first Monday after the lock (`holdout/lock.json`). The smallest effect of interest is 3 USD/oz net per trade, which requires 554 completed trades (about 13 months at the earlier trade rate), with a calendar limit of 24 months. The decision rules are in `HOLDOUT_PROTOCOL.md`. Until the end condition is met, only the number of completed trades is checked.
 
 ```bash
 python evaluate_holdout.py export     # new dated export; do not run data.py during the holdout
