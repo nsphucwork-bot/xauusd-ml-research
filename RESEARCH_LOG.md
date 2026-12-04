@@ -1,0 +1,69 @@
+# Research log
+
+Chronological record of the observations that changed the project between v1 (2026-12-03) and v2.1 (2026-12-04). Each entry follows Observation, Investigation, Decision, Impact. Numbers come from `results/` unless stated otherwise.
+
+## 1. The v1 gap filter removed the US session
+
+**Observation.** In v1 the H1/12 dataset had no labelled rows in the New York session, and v1's selected setup was indistinguishable from noise (LightGBM H1/12, 43 test trades, net −1.218, volatility AUC 0.506).
+
+**Investigation.** v1 flagged every missing bar as a gap, and a label window that crosses a gap is discarded. With a 12-hour window, a row between about 10:00 and 21:00 UTC always crosses the daily market break, so only rows starting at 00–09 and 22–23 UTC survive. `controlled_v1_v2.py` reproduces this: 3,874 labelled rows for v1 and 7,216 for v2, with a New York share of 0.0% against 30.8%. At M5/12 the same change moves the share from 32.9% to 34.2%.
+
+**Decision.** v2 only treats breaks of 3 hours or more as gaps (`GAP_MIN_HOURS = 3.0`) and drops resampled bars that lack their full set of M5 sub-bars.
+
+**Impact.** The data coverage problem was real at H1. The v2 README also credited this change for the rise in volatility AUC from 0.506 to 0.605, and the controlled comparison does not support that: on the test rows both variants share, volatility AUC is not higher under v2 (LogReg H1/12 0.558 against 0.530, M5/12 0.578 against 0.578). The shared H1 rows contain no New York bars, so the comparison cannot say how the filter affects prediction in that session.
+
+## 2. From i.i.d. bootstrap to circular block bootstrap
+
+**Observation.** The v1 summary states that its bootstrap treated trades as independent, while labels look up to 24 bars ahead and overlap.
+
+**Investigation.** Overlapping labels make neighbouring rows and trades dependent, so an i.i.d. resample understates sampling variability.
+
+**Decision.** v2 uses circular block bootstrap for the AUC intervals (block of at least 48 rows) and for mean PnL per trade (block of 5 trades).
+
+**Impact.** Intervals are wider and more defensible, but the size of the change was not measured, because the i.i.d. version was not rerun on the same trades. Block bootstrap still does not capture the difference in trend between train and test.
+
+## 3. LightGBM non-determinism and seed sensitivity
+
+**Observation.** The committed v2 results (M5/12, 26 test trades, net +0.227, t = 0.35 on test) were not reproduced by a rerun on identical data in the Linux sandbox, which gave 29 trades and +0.183 for the same configuration, while LogReg results were identical.
+
+**Investigation.** LightGBM was trained with a single seed and without deterministic settings. Training with `deterministic=True`, `force_col_wise=True` and `n_jobs=1` made two full runs byte-identical on one machine. A sweep over seeds 0–19 showed large spread: for M5/12, test net per trade ranged from −1.265 to +0.904 with 20% of seeds positive, and selecting a setup with one seed alone picked six different configurations.
+
+**Decision.** Before the final runs, `PLAN_v2.1.md` fixed the primary LightGBM model as the mean probability of 20 seeds, with thresholds chosen once on the averaged probabilities and no single seed selected.
+
+**Impact.** The M5/12 ensemble gives −0.399 on 262 trades. The exploratory seeds 1–10 had already looked at the test period, so v2.1 is a re-analysis and not new out-of-sample evidence; and because the plan and the first ensemble results were committed together in `dd49106`, git history cannot show that the plan came first.
+
+## 4. Bid/Ask asymmetry in the backtest
+
+**Observation.** The v2 backtest checked stops and targets on Bid prices for both directions and subtracted the spread afterwards. A short position is closed at the Ask, so its stop should trigger earlier and its target later than the Bid series implies.
+
+**Investigation.** `simulate_trade()` now enters buys at Ask and sells at Bid and shifts the exit prices of shorts by the bar spread. A reference simulation written independently from quote series matched 18,233 trades drawn from random signals, and `engine_comparison.py` reproduces the old results exactly in a legacy mode.
+
+**Decision.** The Bid/Ask engine replaced the old one, with slippage of 0.05 USD/oz per trade and 0.10 reported as a sensitivity. The backtest and the live bot now share the bar construction, the `rmin` filter and the model settings.
+
+**Impact.** With signals held fixed, 11 of 18 ML configurations improved, 5 worsened and 2 had no trades, within −0.27 to +0.25 USD/oz, so the old rule was not one-sidedly optimistic as the v2 README stated. The selection changed from LightGBM M15/12 (validation t 0.45, 9 trades) to LogReg H1/24 (t 0.39, 107 trades, net +1.852), because the M15/12 t-statistic fell to 0.24. Neither result has an interval above zero.
+
+## 5. Directional decomposition of H1/24 LogReg
+
+**Observation.** The v2 README suggested that the positive H1/24 result might reflect a long bias in a rising gold market.
+
+**Investigation.** The test window is a fall of 15.6%, and the split by direction shows the profit comes from the 84 short trades (+2.908 per trade) while the 23 long trades lose (−2.005). Permuting directions over the same entries with the same 23/84 split gives a mean of 1.531 against an observed 1.852 (56th percentile, p = 0.441), and an always-short rule earns +2.540.
+
+**Decision.** The statement about a long bias was removed, and the result is described as directional drift in a falling market.
+
+**Impact.** The plan's decision rule 4 (above the 95th percentile of the permutations) is not met.
+
+## 6. Execution evidence and a cross-platform difference
+
+**Observation (execution).** The v2 README described one 0.01-lot Demo order, but its log was not retained, so none of its values are reproduced in v2.1. On 2026-12-04 a dry-run of `bot.py` on an MT5 Demo account (`XAUUSDm`, H1) connected, computed probabilities and skipped a SELL signal as stale (484 s after the bar close, limit 120 s).
+
+**Observation (platform).** On Windows (Python 3.12.0) all tests pass and LogReg H1/24 reproduces exactly (107 trades, +1.8520, live replay agreement 100%). LightGBM M15/12 does not: 10 trades and +0.1791 instead of 9 and −0.3953. In the controlled comparison the M5/12 LightGBM validation selection picked `rmin` = 8.0 instead of 0.0.
+
+**Investigation.** `platform_check.py` shows identical labels, identical LogReg probabilities and identical features after rounding to 10 decimals on both machines, but the exact feature arrays differ. The column sums differ only in `vol_20` (7.11e-15) and `vol_ratio` (3.64e-12). Row by row, 3,286 `vol_ratio` values, 240 `vol_20` values, 1,084 `hour_sin` and 444 `hour_cos` values, and 4 rows of each `ret_*` feature differ in the last bits (largest absolute difference 2.6e-13, largest relative difference 1.6e-10). LightGBM seed 0 grows its first tree with the same feature and threshold on both machines, yet the test probabilities differ (hash `5bad20f9...` on Linux, `f6bf17df...` on Windows). With the inputs rounded to 10 decimals both machines produce the same probabilities (`fde55406...`, best iteration 55). The decisive test fitted the full 20-seed M15/12 pipeline on Linux using the feature file exported from Windows: it selected the same threshold and `rmin` and returned 10 test trades with net +0.1791, exactly the Windows result, while the Linux features give 9 trades and −0.3953. The cause is therefore the last-bit differences in the features, not the LightGBM library or the operating system alone. A shift of one unit in the last place applied to half the entries of two columns did not change the predictions in an earlier Linux test, so only some differences move a split, and the model's output is discontinuous in its inputs.
+
+**Decision.** LightGBM results are reported as platform-specific, and the Windows run is not committed over the Linux results. The ensemble of 20 seeds reduces seed variance but does not remove this sensitivity, since every seed sees the same perturbed features.
+
+**Impact.** The Windows grid differs from the Linux grid in LightGBM rows only (for example M5/12 selects `rmin` = 8.0 with 219 test trades and net −0.333, against `rmin` = 0.0, 262 trades and −0.399; M15/12 gives 10 trades and +0.179 against 9 and −0.395). EMA cross and LogReg rows are identical, and the configuration selected on validation is LogReg H1/24 on both machines. The M5/12 difference was not re-tested with the Windows features, so its cause is assumed to be the same but unconfirmed. Differences of this size in a 9-trade result show that LightGBM figures from small trade counts should not be interpreted. The dry-run shows connection and the staleness guard only; no order, fill, slippage or latency was observed.
+
+## Use of AI tools
+
+The research question, pre-registered plan, evaluation criteria, and all Windows and MetaTrader 5 checks, including spotting and diagnosing the cross-platform LightGBM discrepancy, were carried out by the repository author, who takes responsibility for all reported conclusions. Claude (Anthropic) assisted with code refactoring, unit tests, Linux sandbox verification, and documentation drafts, recorded via `Co-Authored-By` trailers on commits `dd49106` through `a862d03`. Additional AI tools were used for independent methodological critique and consistency reviews.
