@@ -7,8 +7,9 @@ The data are one MetaTrader 5 export of 100,000 M5 bars (2025-07-08 to 2026-12-0
 ## Summary
 
 * **No setup shows a net trading expectancy that is statistically distinguishable from zero.** Among 14 candidate configurations, the one selected on validation is LogReg on H1 bars with a 24-bar horizon. On 107 test trades its net trading expectancy is +1.852 USD/oz with a 95% block-bootstrap interval of −3.001 to +6.550, a permutation p-value of 0.200 and a Bonferroni-adjusted p-value of 1.0.
-* **That result is better explained by direction of drift than by timing.** Gold fell 15.6% over the test window. The strategy was short in 84 of its 107 trades (+2.908 USD/oz per trade) and long in 23 (−2.005). Holding the same entries and randomising only the direction, while keeping 23 long and 84 short, produces an average of 1.531 USD/oz, and the observed 1.852 sits at the 56th percentile of that distribution (p = 0.441). A rule that was always short earned +2.540 per trade on 192 trades.
-* **The model separates active from quiet hours mostly through the time-of-day cycle.** For the M15/12 LightGBM setup, volatility AUC is 0.630 against 0.623 for a lookup table of volatility by hour (`HourLookup`). Direction AUC is 0.480, with a 95% interval of 0.431 to 0.539, so there is no evidence that direction is predictable.
+* **That result cannot be distinguished from what its directional exposure alone produces.** Gold fell 15.6% over the test window. The strategy was short in 84 of its 107 trades (+2.908 USD/oz per trade) and long in 23 (−2.005). Holding the same entries and randomising only the direction, while keeping 23 long and 84 short, produces an average of 1.531 USD/oz, and the observed 1.852 sits at the 56th percentile of that distribution (p = 0.441). A rule that was always short earned +2.540 per trade on 192 trades.
+* **The selected model's forecasts show no demonstrated skill.** For H1/24 LogReg on the test set, volatility AUC is 0.475 (95% interval 0.400 to 0.573) against 0.526 for `HourLookup`, and direction AUC is 0.514 (0.412 to 0.637). Both intervals include 0.5, and the volatility AUC is below the hour-of-day lookup. (`results/summary.md`)
+* **For M15/12 LightGBM, most of the separation of active from quiet hours comes from the time-of-day cycle.** Its volatility AUC is 0.630 against 0.623 for a lookup table of volatility by hour (`HourLookup`). Direction AUC is 0.480, with a 95% interval of 0.431 to 0.539, so there is no evidence of directional skill in this setup.
 * **The selection is fragile.** Selecting with a single LightGBM seed instead of the 20-seed average picked six different configurations across the 20 seeds, and the choice between LogReg H1/24 and LightGBM M15/12 changed when the execution model changed from Bid-only to Bid/Ask.
 
 ## What changed in v2.1
@@ -19,10 +20,10 @@ The data are one MetaTrader 5 export of 100,000 M5 bars (2025-07-08 to 2026-12-0
 | Execution | Bid prices for all triggers, spread subtracted afterwards | buy at Ask, sell at Bid, short stops and targets checked on Bid plus spread |
 | Slippage | 0.05 USD/oz per trade | 0.05 USD/oz per trade, with 0.10 reported as a sensitivity |
 | Live bot | trained separately from the research pipeline, no `rmin` filter, fixed M5 bars | builds bars from M5 exactly as research does, applies the `rmin` filter, uses the exported model's timeframe and horizon |
-| Selected on validation | LightGBM M15/12 (9 test trades, net −0.642) | LogReg H1/24 (107 test trades, net +1.852) |
+| Selected on validation (as committed) | LightGBM M5/12, seed 42 (26 test trades, net +0.227; `results/chosen.json` at tag `v2`) | LogReg H1/24 (107 test trades, net +1.852) |
 | Gap-filter claim | "the v1 filter dropped US-session data, which explains the AUC jump" | the first half holds at H1/12; the second half is not supported by a controlled comparison |
 
-`results/engine_comparison.csv` scores the same fitted models under both execution rules. Holding the signals fixed, the Bid/Ask correction raised net expectancy in 11 of 18 ML configurations, lowered it in 5, and 2 had no test trades, with changes between −0.27 and +0.25 USD/oz. The correction therefore does not move results in one direction. It changed the selected configuration because the validation t-statistic of M15/12 LightGBM fell from 0.45 to 0.24, which brought it below LogReg H1/24 at 0.39.
+`results/engine_comparison.csv` scores the same fitted models under both execution rules. Holding the signals fixed, the Bid/Ask correction raised net expectancy in 11 of 18 ML configurations, lowered it in 5, and 2 had no test trades, with changes between −0.27 and +0.25 USD/oz. The correction therefore does not move results in one direction. It changed the selected configuration because the validation t-statistic of M15/12 LightGBM fell from 0.45 to 0.24, which brought it below LogReg H1/24 at 0.39. The 0.45 comes from re-scoring the 20-seed ensemble under the old Bid-only rule: in that setting M15/12 LightGBM had the highest validation t-statistic (9 test trades, net −0.642 under the old rule and −0.395 under Bid/Ask). This reconstruction is not the v2 result as committed, which was the single-seed M5/12 LightGBM model above. (`results/engine_comparison.csv`)
 
 ## Trading unit economics (H1/24 LogReg, test set, USD/oz per trade)
 
@@ -37,7 +38,7 @@ The data are one MetaTrader 5 export of 100,000 M5 bars (2025-07-08 to 2026-12-0
 
 For this configuration the transaction-cost drag is small relative to the gross figure, which is why net expectancy is positive; the uncertainty comes from the gross trading expectancy itself, whose interval includes zero. Across the grid the picture is the opposite: of the 16 ML configurations that produced test trades, 12 had a gross trading expectancy below the 0.288 average drag, and only 4 had a positive net trading expectancy (M15/6 LightGBM on 7 trades, H1/6 LogReg on 28, H1/12 LogReg on 75 and H1/24 LogReg on 107). On M5/12, the setup that produces the most trades, LightGBM has a gross trading expectancy of −0.112 on 262 trades, so the drag turns a slightly negative gross figure into −0.399 net.
 
-The H1/24 LogReg profit is concentrated in particular sessions: Asia 39 trades at +8.99 net, London 22 at +6.61, New York 44 at −6.47. Walk-forward results are positive in 4 of 5 windows (total +301.2 USD/oz), but window 4 contributes +85.1 from 9 trades and window 1 contributes +132.1.
+The H1/24 LogReg profit is concentrated in particular sessions: Asia 39 trades at +8.99 net, London 22 at +6.61, New York 44 at −6.47, Late (21–24 UTC) 2 at −6.73 (too few trades to interpret). Walk-forward results are positive in 4 of 5 windows (total +301.2 USD/oz), but window 4 contributes +85.1 from 9 trades and window 1 contributes +132.1.
 
 ## Directional decomposition (H1/24 LogReg, test)
 
@@ -135,6 +136,7 @@ How much is the clock? Volatility AUC on the test set:
 ├── export_model.py             # model bundle for live checks
 ├── live.py, bot.py, executor.py, risk.py, live_price.py, check_live_vs_backtest.py, dashboard.py
 ├── manifest.py, verify_golden.py
+├── platform_check.py           # locates where LightGBM results diverge between two machines
 ├── test_*.py                   # pytest suite
 ├── results/                    # v2.1 tables and figures, manifest.json
 ├── results_v1/                 # v1 outputs; summary_v1.md is kept in its original Vietnamese
@@ -175,7 +177,7 @@ python bot.py --max-bars 3       # dry run; add --send only on a Demo account
 * **Trade counts are thin.** Of the four ML configurations with positive net trading expectancy on test, M15/6 LightGBM rests on 7 trades, H1/6 LogReg on 28, H1/12 LogReg on 75 and H1/24 LogReg on 107. M15/12 LightGBM, whose net expectancy is negative, rests on 9. More trades would not by themselves remove the contamination or the dependence on one market regime.
 * **The H1/24 LogReg result depends on direction in a falling market.** Gold fell 15.6% over the test window. Short trades returned +2.908 USD/oz each (84 trades) and long trades −2.005 (23 trades). Holding entries and the 23/84 split fixed, the observed 1.852 sits at the 56th percentile of the direction permutations (p = 0.441). An always-short rule earned +2.540 per trade on 192 trades. Timing skill cannot be distinguished from directional exposure.
 * **Behaviour in other regimes is unknown.** No sideways or rising test regime was evaluated. A persistent short tilt would be expected to work against the strategy in a rising market. In a sideways market, any profit would have to come from something other than sustained drift, and this study did not detect timing skill. These are risks inferred from the decomposition, not measured outcomes.
-* **Direction forecasting is not supported where it is reported here.** For M15/12 LightGBM, direction AUC is 0.480 (95% interval 0.431 to 0.539). This figure should not be read as a measurement of H1/24 LogReg.
+* **Direction forecasting is not supported in the two setups reported here.** For M15/12 LightGBM, direction AUC is 0.480 (95% interval 0.431 to 0.539). For the selected H1/24 LogReg it is 0.514 (0.412 to 0.637). Both intervals include 0.5.
 
 ### Data and execution
 
@@ -200,7 +202,8 @@ python bot.py --max-bars 3       # dry run; add --send only on a Demo account
 | The H1/24 LogReg figure of +1.852 is not distinguishable from what its long/short mix produces on the same entries (p = 0.441). Decision rule 4 is not met. | Timing skill, directional skill, or usefulness of the short bias in another regime. |
 | Selection is sensitive to the execution model, the minimum-trade rule and, for LightGBM, the seed. | That the selected configuration is stably the best. |
 | The v1 gap filter removed the New York session from the H1/12 labelled rows. The earlier AUC explanation is not supported. | How the gap filter affects prediction inside the New York session at H1. |
-| For M15/12 LightGBM, most volatility discrimination is matched by time of day (AUC 0.630 against 0.623 for `HourLookup`). | That this finding generalises to H1/24 LogReg or to other data. |
+| For M15/12 LightGBM, most volatility discrimination is matched by time of day (AUC 0.630 against 0.623 for `HourLookup`). | That this finding generalises to other configurations or to other data. |
+| For the selected H1/24 LogReg, neither forecast shows demonstrated skill: volatility AUC 0.475 (0.400 to 0.573) against 0.526 for `HourLookup`; direction AUC 0.514 (0.412 to 0.637). | Forecasting skill, in volatility or in direction, at H1/24. |
 | Under the stated cost assumptions, the mean drag on H1/24 LogReg is small relative to its (uncertain) gross expectancy. | That the strategy is executable at those costs. |
 | The code and analysis expose specific errors in earlier releases. | New out-of-sample evidence, a durable edge, or readiness for live trading. |
 
@@ -219,7 +222,7 @@ The steps below have not been carried out.
 
 ## Use of AI tools
 
-The research question, pre-registered plan, evaluation criteria, and all Windows and MetaTrader 5 checks, including spotting and diagnosing the cross-platform LightGBM discrepancy, were carried out by the repository author, who takes responsibility for all reported conclusions. Claude (Anthropic) assisted with code refactoring, unit tests, Linux sandbox verification, and documentation drafts, recorded via `Co-Authored-By` trailers on commits `dd49106` through `a862d03` (Steps 0 and 1 were committed together in `dd49106`, so git history alone does not prove the plan preceded the first seed results). Additional AI tools were used for independent methodological critique and consistency reviews.
+The research question was formed by the repository author together with Gemini (Google), starting from the author's own question whether machine learning can help a trader decide better. The author set the goals and decision criteria in `PLAN_v2.1.md` (net expectancy after Bid/Ask spread and slippage, block-bootstrap intervals, permutation tests, seed sensitivity and a minimum number of trades) and approved the plan; AI tools, including Claude, helped to draft and structure the document and to critique it. The author ran all Windows and MetaTrader 5 checks and noticed that LightGBM results on Windows differed from those on Linux. Claude (Anthropic) wrote `platform_check.py` and the diagnosis that traced the difference to last-bit floating-point differences in the features, including the refit on Linux with features exported from Windows. Claude also implemented much of the v2.1 code, including the Bid/Ask engine, the engine-comparison, decomposition and gap-filter experiments and their tests, and assisted with refactoring, Linux sandbox verification and documentation drafts, recorded via `Co-Authored-By` trailers on commits from `dd49106` onward. The author reviewed and edited the documentation, cross-checked it against Gemini and GPT, and takes responsibility for the reported conclusions. Steps 0 and 1 were committed together in `dd49106`, whose message says "pre-register", so git history cannot show that the plan preceded the first seed results; this repository therefore calls it an analysis plan, not a pre-registration.
 
 ## References
 
