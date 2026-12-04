@@ -1,0 +1,16 @@
+Rehearsal on the examined test window | 2026-12-04 15:02:01 UTC | Python 3.12.0 | win32
+Data SHA-256 26443f5190fc33723d237e0eec55e7c3e5f2dfcaebe8c86e58a74b2dae009b5c
+OK   trades: 107 (committed 107)
+OK   net per trade: 1.852 (committed 1.852)
+OK   net CI: [-3.001, 6.55] (committed [-3.001, 6.55])
+OK   direction permutation p: 0.2 (committed 0.2)
+OK   count-preserving p: 0.441 (committed 0.441)
+OK   count-preserving p95: 4.851 (committed 4.851)
+OK   always long total: -565.874 (committed -565.874)
+OK   always short total: 487.715 (committed 487.715)
+OK   net CI at 0.10 slippage: [-3.051, 6.5] (committed [-3.051, 6.5])
+OK   volatility AUC CI: [0.4, 0.573] (committed [0.4, 0.573])
+OK   direction AUC CI: [0.412, 0.637] (committed [0.412, 0.637])
+Claims on this already-examined window (illustration only): inconclusive
+Signals skipped for gaps: 79 | trades by regime: rising 0, falling 95, sideways 12
+Rehearsal passed: 11 of 11 checks reproduce results/.

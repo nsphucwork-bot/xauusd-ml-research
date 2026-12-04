@@ -43,13 +43,16 @@ def check_quality(df: pd.DataFrame, timeframe: str) -> None:
 
 
 if __name__ == "__main__":
+    path = config.DATA_DIR / f"{config.SYMBOL}_{config.TIMEFRAME}.parquet"
+    if (config.BASE_DIR / "holdout" / "lock.json").exists() and path.exists():
+        raise SystemExit("A holdout is locked and this would overwrite the original export. "
+                         "Use: python evaluate_holdout.py export")
     config.DATA_DIR.mkdir(exist_ok=True)
     connector.connect()
     try:
         connector.ensure_symbol(config.SYMBOL)
         df = download_history(config.SYMBOL, config.TIMEFRAME, config.N_BARS)
         check_quality(df, config.TIMEFRAME)
-        path = config.DATA_DIR / f"{config.SYMBOL}_{config.TIMEFRAME}.parquet"
         df.to_parquet(path, index=False)
         print(f"Saved: {path}")
     finally:

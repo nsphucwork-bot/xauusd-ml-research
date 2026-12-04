@@ -1,0 +1,2 @@
+# keep the locked files byte-identical on every platform; their SHA-256 is recorded in holdout/lock.json
+holdout/* -text

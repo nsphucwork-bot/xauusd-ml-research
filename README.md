@@ -134,6 +134,9 @@ How much is the clock? Volatility AUC on the test set:
 ├── directional_decomposition.py
 ├── controlled_v1_v2.py
 ├── export_model.py             # model bundle for live checks
+├── evaluate_holdout.py         # lock, export, count and evaluate the pre-specified holdout
+├── posthoc_risk_power.py       # post-hoc risk comparison and rough power calculation
+├── holdout/                    # frozen model, lock record, rehearsal and export log
 ├── live.py, bot.py, executor.py, risk.py, live_price.py, check_live_vs_backtest.py, dashboard.py
 ├── manifest.py, verify_golden.py
 ├── platform_check.py           # locates where LightGBM results diverge between two machines
@@ -141,6 +144,7 @@ How much is the clock? Volatility AUC on the test set:
 ├── results/                    # v2.1 tables and figures, manifest.json
 ├── results_v1/                 # v1 outputs; summary_v1.md is kept in its original Vietnamese
 ├── PLAN_v2.1.md, RESEARCH_LOG.md
+├── HOLDOUT_PROTOCOL.md, POSTHOC_RISK_POWER.md
 └── requirements.txt
 ```
 
@@ -153,7 +157,7 @@ python -m venv venv
 venv\Scripts\activate            # Linux/macOS: source venv/bin/activate
 pip install -r requirements.txt
 set PYTHONUTF8=1
-python data.py
+python data.py                   # refuses to overwrite the export once the holdout is locked
 pytest -q
 python experiments.py
 python extra_analysis.py --horizons 6,12,24
@@ -176,6 +180,7 @@ python bot.py --max-bars 3       # dry run; add --send only on a Demo account
 
 * **Trade counts are thin.** Of the four ML configurations with positive net trading expectancy on test, M15/6 LightGBM rests on 7 trades, H1/6 LogReg on 28, H1/12 LogReg on 75 and H1/24 LogReg on 107. M15/12 LightGBM, whose net expectancy is negative, rests on 9. More trades would not by themselves remove the contamination or the dependence on one market regime.
 * **The H1/24 LogReg result depends on direction in a falling market.** Gold fell 15.6% over the test window. Short trades returned +2.908 USD/oz each (84 trades) and long trades −2.005 (23 trades). Holding entries and the 23/84 split fixed, the observed 1.852 sits at the 56th percentile of the direction permutations (p = 0.441). An always-short rule earned +2.540 per trade on 192 trades. Timing skill cannot be distinguished from directional exposure.
+* **Risk compares poorly with the always-short rule (post-hoc, descriptive).** The strategy's total net result (+198.2 USD/oz) is smaller than its maximum drawdown on closed trades (235.4). Always short earned +487.7 with a drawdown of 198.5. Always short is a hindsight benchmark in a falling window, not a recommended rule. A rough power calculation indicates that 200 trades would detect only an effect of about 5 USD/oz per trade with 80% power. (`POSTHOC_RISK_POWER.md`)
 * **Behaviour in other regimes is unknown.** No sideways or rising test regime was evaluated. A persistent short tilt would be expected to work against the strategy in a rising market. In a sideways market, any profit would have to come from something other than sustained drift, and this study did not detect timing skill. These are risks inferred from the decomposition, not measured outcomes.
 * **Direction forecasting is not supported in the two setups reported here.** For M15/12 LightGBM, direction AUC is 0.480 (95% interval 0.431 to 0.539). For the selected H1/24 LogReg it is 0.514 (0.412 to 0.637). Both intervals include 0.5.
 
@@ -209,7 +214,7 @@ python bot.py --max-bars 3       # dry run; add --send only on a Demo account
 
 ## Future work / stricter protocol
 
-The steps below have not been carried out.
+None of the steps below had been carried out when this list was written. `HOLDOUT_PROTOCOL.md`, locked with tag `v2.1.2`, now specifies steps 1 and 3 and parts of 2, 4 and 6, and states its departures from the rest. No holdout result exists yet.
 
 1. **Lock an untouched holdout before any design or trial.** Use only data after 2026-12-03. Before any computation on it, commit and tag, separately from results, the code, features, labels, model, seeds, thresholds, cost assumptions, decision rules and end condition. Record a data hash on export and evaluate once. Any change after seeing the result requires a new holdout.
 2. **Control multiple testing across the entire research history.** Maintain a trial register covering v1, v2, exploratory runs and all later variants. Name one primary configuration and one primary hypothesis in advance and label everything else exploratory. Fix the correction method (for example Bonferroni over the registered family, or the Deflated Sharpe Ratio) and the claim thresholds before evaluation.
@@ -220,9 +225,21 @@ The steps below have not been carried out.
 7. **Remove known implementation dependencies before freezing.** Make gap handling identical in the backtest and the live path, using only information available at entry. Specify platform and feature precision for LightGBM in advance and verify cross-platform agreement.
 8. **Test a volatility or regime filter as a separate, pre-declared hypothesis.** Compare it with an `HourLookup` filter in the same role on the untouched holdout, requiring a net interval above zero and meeting the sample requirement in step 3.
 
+## Pre-specified holdout
+
+The frozen H1/24 LogReg configuration will be evaluated on data from the first Monday after the lock (`holdout/lock.json`). The smallest effect of interest is 3 USD/oz net per trade, which requires 554 completed trades (about 13 months at the earlier trade rate), with a calendar limit of 24 months. The decision rules are in `HOLDOUT_PROTOCOL.md`. Until the end condition is met, only the number of completed trades is checked.
+
+```bash
+python evaluate_holdout.py export     # new dated export; do not run data.py during the holdout
+python evaluate_holdout.py count      # completed trades only
+python evaluate_holdout.py evaluate   # refuses until the end condition is met
+```
+
 ## Use of AI tools
 
 The research question was formed by the repository author together with Gemini (Google), starting from the author's own question whether machine learning can help a trader decide better. The author set the goals and decision criteria in `PLAN_v2.1.md` (net expectancy after Bid/Ask spread and slippage, block-bootstrap intervals, permutation tests, seed sensitivity and a minimum number of trades) and approved the plan; AI tools, including Claude, helped to draft and structure the document and to critique it. The author ran all Windows and MetaTrader 5 checks and noticed that LightGBM results on Windows differed from those on Linux. Claude (Anthropic) wrote `platform_check.py` and the diagnosis that traced the difference to last-bit floating-point differences in the features, including the refit on Linux with features exported from Windows. Claude also implemented much of the v2.1 code, including the Bid/Ask engine, the engine-comparison, decomposition and gap-filter experiments and their tests, and assisted with refactoring, Linux sandbox verification and documentation drafts, recorded via `Co-Authored-By` trailers on commits from `dd49106` onward. The author reviewed and edited the documentation, cross-checked it against Gemini and GPT, and takes responsibility for the reported conclusions. Steps 0 and 1 were committed together in `dd49106`, whose message says "pre-register", so git history cannot show that the plan preceded the first seed results; this repository therefore calls it an analysis plan, not a pre-registration.
+
+For `v2.1.2`, Claude wrote the post-hoc risk and power analysis, drafted `HOLDOUT_PROTOCOL.md` and the accompanying documentation, and wrote `evaluate_holdout.py`, its tests and the overwrite guard in `data.py`. Claude also proposed the options for the effect size, the calendar limit and gap handling, and the regime cut-offs. The author chose an effect size of 3 USD/oz and wrote the reason for it, set the 24-month limit, kept the existing gap rule and approved the regime definition.
 
 ## References
 
