@@ -50,6 +50,8 @@ The H1/24 LogReg profit is concentrated in particular sessions: Asia 39 trades a
 | Always short | 192 | 56.8% | +2.540 | 1.24 | 5.1 |
 | Buy and hold, whole test window | 1 | | −681.2 (−15.6%) | | |
 
+Two permutation tests appear in this repository. The one in `experiments.py` (figure 4, p = 0.200) gives each signal time an independent random direction and re-simulates the trades, so the numbers of long and short trades and the sequence of trades change from draw to draw. The one in `directional_decomposition.py` (p = 0.441) shuffles directions over the strategy's fixed entries and keeps 23 long and 84 short trades, which separates timing from directional bias; it is the test that decision rule 4 refers to.
+
 The largest drawdown of the strategy is −235.4 USD/oz, and short trades account for −211.1 of it. The always-short rule has a drawdown of −198.5 on the same window. Decision rule 4 in the plan required the net result to exceed the 95th percentile of the permutations (4.851); it reaches the 56th percentile. The buy-and-hold figure holds through weekends, while strategy trades whose window crosses a gap are skipped, so the comparison is indicative.
 
 ## Controlled gap-filter comparison
