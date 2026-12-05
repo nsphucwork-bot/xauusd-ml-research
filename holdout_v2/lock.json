@@ -1,0 +1,72 @@
+{
+  "created_utc": "2026-12-05 05:04:58",
+  "start_utc": "2026-12-14 00:00:00",
+  "end_utc": "2028-12-14 00:00:00",
+  "delta": 3.0,
+  "required_trades": 720,
+  "stage1_trades": 60,
+  "tag": "v2.2.0",
+  "original_data_sha256": "26443f5190fc33723d237e0eec55e7c3e5f2dfcaebe8c86e58a74b2dae009b5c",
+  "model_sha256": "7b3f4815a1b5ebd86bb236e1d2f2f037cc642bf32caf10b9c02179aeb17a2de8",
+  "meta_sha256": "602b53d3176a6da9ca24437922243658fbe0b5c6f2addd1d8b0a82ceb8b802a7",
+  "rehearsal_sha256": "36a3ccdc1fe9f02d7d8d9169ce8226c1ec9c8de5fe71c17c0631e829f3d8f366",
+  "code_sha256": {
+    "backtest.py": "554942d4d2c146d3f7e0baae0c0d7a4791b6cc6ced77fa9b9266fd0a562422c3",
+    "clean.py": "11fd3364043ab6fd4aa0b5afd572b25f3b81a857e54e5f2e5417b9b4aa673ff4",
+    "directional_decomposition.py": "ed1b9ab91456c819613b9a821d66f3ee6d961db4539c24bf7d4e8842362f24ff",
+    "evaluate_holdout.py": "889b56e6114eb8a070c9645c9561f71b0b65e634ac82aba6dd27568c1ea7e25d",
+    "experiments.py": "11635bd8f39de6accd468c9e05a93a52e5613a39bb05fed55a094798d097cf8f",
+    "features.py": "5adb0522d62ddc94d201eeea8438e43409f614ac23fbb90959b2295bfbbd780a",
+    "gap_guard.py": "d13372d01a25ca5c55c543ac49c2f64de313b3d497360499ae256e0b9a83d392",
+    "labels.py": "5d32063a28e705fe0cbbc7899031823a6f056ff2d6b6ba724ebe1266dd9e2425",
+    "signals.py": "962866366a2cc0133862c6c4c0432fa198af5f823069a35bf898187f4ff45b30"
+  },
+  "params": {
+    "SERVER_UTC_OFFSET_HOURS": 0,
+    "TRAIN_FRAC": 0.7,
+    "VAL_FRAC": 0.15,
+    "SLIPPAGE_ROUND_TRIP": 0.05,
+    "SLIPPAGE_SENSITIVITY": 0.1,
+    "GAP_MIN_HOURS": 3.0,
+    "POINT": 0.001,
+    "SPREAD_FLOOR_POINTS": 0,
+    "SEEDS": {
+      "model": 42,
+      "perm": 7,
+      "trade_boot": 1,
+      "auc_boot": 5,
+      "ensemble": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ]
+    }
+  },
+  "engine": {
+    "causal": true,
+    "lookback": 0
+  },
+  "packages": {
+    "numpy": "2.5.5",
+    "pandas": "3.1.2",
+    "scikit-learn": "1.9.1",
+    "joblib": "1.6.0"
+  }
+}
