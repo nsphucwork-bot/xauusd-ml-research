@@ -17,6 +17,7 @@ import pandas as pd
 import config
 import connector
 import executor
+import execution_log
 import params
 import risk
 from clean import STEP_MIN
@@ -84,6 +85,8 @@ def handle_signal(res: dict, send: bool, state: dict) -> None:
 
     def finish(action: str, reason: str, **extra) -> None:
         log_trade({**row, "action": action, "reason": reason, **{k: v for k, v in extra.items() if k in TRADE_COLS}})
+        execution_log.append({**row, "event": action, "skip_reason": reason if action == "SKIP" else "",
+                              "comment": extra.get("comment", ""), **extra})
         st.pop("pending_bar", None)
         st.update(last_bar=str(bar), last_action=action, updated_utc=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
         save_state(state)
@@ -115,10 +118,12 @@ def handle_signal(res: dict, send: bool, state: dict) -> None:
     save_state(state)                                        # persist before sending
     r = executor.open_position(sym, res["signal"], res["atr"], comment=tag)
     if r["ok"]:
-        finish("OPEN", side, price=r["price"], sl=r["sl"], tp=r["tp"], volume=r["volume"], ticket=r["ticket"], retcode=r["retcode"])
+        finish("OPEN", side, price=r["price"], sl=r["sl"], tp=r["tp"], volume=r["volume"], ticket=r["ticket"], retcode=r["retcode"],
+               fill_price=r["price"], requested_price=r["requested_price"], bid=r["bid"], ask=r["ask"], latency_ms=r["latency_ms"])
         print(f"   -> OPENED {side} {r['volume']} lot @ {r['price']} | SL {r['sl']} | TP {r['tp']} | ticket {r['ticket']}")
     else:
-        finish("FAIL", side, retcode=r["retcode"], comment=r["comment"])
+        finish("FAIL", side, retcode=r["retcode"], comment=r["comment"], requested_price=r.get("requested_price"),
+               bid=r.get("bid"), ask=r.get("ask"), latency_ms=r.get("latency_ms"))
         print(f"   -> FAILED to open {side}: retcode={r['retcode']} {r['comment']}")
 
 

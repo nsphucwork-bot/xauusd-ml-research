@@ -1,4 +1,5 @@
 """MT5 order execution (demo accounts only), position queries and daily statistics."""
+import time
 from datetime import datetime, timedelta
 
 import MetaTrader5 as mt5
@@ -88,14 +89,17 @@ def open_position(symbol: str, signal: int, atr: float, comment: str = "xau-bot"
            "type": otype, "price": price, "sl": round(sl, info.digits), "tp": round(tp, info.digits),
            "deviation": params.DEVIATION_POINTS, "magic": params.MAGIC, "comment": comment,   # ASCII, at most 31 characters
            "type_time": mt5.ORDER_TIME_GTC, "type_filling": pick_filling(info)}
+    seen = dict(requested_price=price, bid=tick.bid, ask=tick.ask)      # for the Stage 1 execution log
     chk = mt5.order_check(req)
     if chk is None or chk.retcode not in (0, mt5.TRADE_RETCODE_DONE):
-        return _fail("order_check", chk)
+        return {**_fail("order_check", chk), **seen}
+    t0 = time.perf_counter()
     res = mt5.order_send(req)
+    latency_ms = 1000 * (time.perf_counter() - t0)
     if res is None or res.retcode != mt5.TRADE_RETCODE_DONE:
-        return _fail("order_send", res)
+        return {**_fail("order_send", res), **seen, "latency_ms": latency_ms}
     return dict(ok=True, retcode=res.retcode, comment="ok", price=res.price, sl=req["sl"],
-                tp=req["tp"], volume=req["volume"], ticket=res.order)
+                tp=req["tp"], volume=req["volume"], ticket=res.order, latency_ms=latency_ms, **seen)
 
 
 def close_position(pos, reason: str = "") -> dict:

@@ -269,17 +269,21 @@ def process_config(raw, tf, h, ci_boot):
     return rows, store
 
 
-def perm_test(df, te, sig, n_perm, seed=params.SEEDS["perm"]):
-    """Return (observed gross PnL/trade, null draws, p): same signal times, random directions."""
+def perm_test(df, te, sig, n_perm, seed=params.SEEDS["perm"], cost=0.0, **engine):
+    """Return (observed PnL/trade, null draws, p): same signal times, random directions.
+
+    cost=0.0 (default) is the v2.1 gross test. cost=DYNAMIC_COST re-simulates every draw with the Bid/Ask engine, the per-bar
+    spread and slippage, so observed and null are net; engine passes causal=True and lookback to run_backtest.
+    """
     rng = np.random.default_rng(seed)
-    obs_trades = run_backtest(df, frame(te, sig), 0.0)
+    obs_trades = run_backtest(df, frame(te, sig), cost, **engine)
     obs = obs_trades["pnl"].mean()
     idx = np.flatnonzero(sig != 0)
     null = []
     for _ in range(n_perm):
         s = np.zeros_like(sig)
         s[idx] = rng.choice([-1, 1], size=len(idx))
-        t = run_backtest(df, frame(te, s), 0.0)
+        t = run_backtest(df, frame(te, s), cost, **engine)
         if len(t):
             null.append(t["pnl"].mean())
     null = np.array(null)
