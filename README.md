@@ -2,15 +2,38 @@
 
 In late 2023, I traded gold and other instruments on MetaTrader 5 using my personal savings. Over a two-month period, I placed 851 trades, more than half of which had no stop-loss order, and eventually lost the entire account. Although my win rate was 57%, my average loss per losing trade (USD 6.40) was more than twice my average win per winning trade (USD 2.97). This experience showed me that a seemingly respectable win rate alone says little about whether a trading strategy is profitable. At the time, I could not determine whether I had any underlying trading edge or how much transaction costs and position sizing had contributed to the outcome. This repository is my attempt to investigate that question more rigorously: can a machine learning signal for gold maintain positive expectancy after realistic transaction costs, and is the available evidence strong enough to support that conclusion?
 
-The data are one MetaTrader 5 export of 100,000 M5 bars (2025-07-08 to 2026-12-03, one broker, one symbol), aggregated to 15-minute and 1-hour bars. Release v2.1 is a re-analysis of the same data and the same test period examined in v1 and v2, following the plan in `PLAN_v2.1.md`; it can correct and qualify earlier claims but cannot provide new out-of-sample evidence.
+The data are one MetaTrader 5 export of 100,000 M5 bars (2025-07-08 to 2026-12-03, one broker, one symbol), aggregated to 15-minute and 1-hour bars. Release v2.1 is a re-analysis of the same data and the same test period examined in v1 and v2, following the plan in `PLAN_v2.1.md`; it can correct and qualify earlier claims but cannot provide new out-of-sample evidence. Release v2.2.0 audits the backtest engine itself: the gap rule of v2.1.1 looked past the entry bar and inflated the headline result (section "Engine audit"). Figures below are labelled with the engine that produced them.
 
 ## Summary
 
-* **No setup shows a net trading expectancy that is statistically distinguishable from zero.** Among 14 candidate configurations, the one selected on validation is LogReg on H1 bars with a 24-bar horizon. On 107 test trades its net trading expectancy is +1.852 USD/oz with a 95% block-bootstrap interval of −3.001 to +6.550, a permutation p-value of 0.200 and a Bonferroni-adjusted p-value of 1.0.
+* **No setup shows a net trading expectancy that is statistically distinguishable from zero.** Among 14 candidate configurations, the one selected on validation is LogReg on H1 bars with a 24-bar horizon. On 107 test trades its net trading expectancy is +1.852 USD/oz with a 95% block-bootstrap interval of −3.001 to +6.550, a permutation p-value of 0.200 and a Bonferroni-adjusted p-value of 1.0. These are `v2.1.1` engine figures; under the corrected engine the same model earns +0.605 on 126 trades (−4.419 to +5.575).
 * **That result cannot be distinguished from what its directional exposure alone produces.** Gold fell 15.6% over the test window. The strategy was short in 84 of its 107 trades (+2.908 USD/oz per trade) and long in 23 (−2.005). Holding the same entries and randomising only the direction, while keeping 23 long and 84 short, produces an average of 1.531 USD/oz, and the observed 1.852 sits at the 56th percentile of that distribution (p = 0.441). A rule that was always short earned +2.540 per trade on 192 trades.
 * **The selected model's forecasts show no demonstrated skill.** For H1/24 LogReg on the test set, volatility AUC is 0.475 (95% interval 0.400 to 0.573) against 0.526 for `HourLookup`, and direction AUC is 0.514 (0.412 to 0.637). Both intervals include 0.5, and the volatility AUC is below the hour-of-day lookup. (`results/summary.md`)
 * **For M15/12 LightGBM, most of the separation of active from quiet hours comes from the time-of-day cycle.** Its volatility AUC is 0.630 against 0.623 for a lookup table of volatility by hour (`HourLookup`). Direction AUC is 0.480, with a 95% interval of 0.431 to 0.539, so there is no evidence of directional skill in this setup.
 * **The selection is fragile.** Selecting with a single LightGBM seed instead of the 20-seed average picked six different configurations across the 20 seeds, and the choice between LogReg H1/24 and LightGBM M15/12 changed when the execution model changed from Bid-only to Bid/Ask.
+
+## Engine audit (v2.2.0): corrected gap rule, same model, same thresholds
+
+The backtest of `v2.1.1` skipped every trade whose holding window crossed a market break, and `prepare()` keeps only rows whose label window does not cross one, so no signals exist on the bars before a weekend or holiday. Both rules use information from after the entry. The causal engine (`causal=True` in `backtest.py`, `gap_guard.py`) trades every bar with valid features, holds positions through breaks, fills a stop or target that a gap passes at the first open after it, and does not fill a signal on the last bar before a break because the next bar does not follow it. Nothing was re-selected: the fitted model, threshold 0.40, `rmin` 0.0 and the test window (2026-09-17 to 2026-12-03) are the same. `audit_v220.py` writes `results/audit_*.csv`; the `v2.1.1` columns reproduce `results/experiment_table.csv` exactly.
+
+| H1/24 LogReg, test window | `v2.1.1` engine | causal engine |
+| - | - | - |
+| Rows that can carry a signal | 941 | 1,249 |
+| Trades | 107 | 126 |
+| Net per trade, USD/oz | +1.852 | +0.605 |
+| 95% block-bootstrap interval | −3.001 to +6.550 | −4.419 to +5.575 |
+| Total net | +198.2 | +76.2 |
+| Maximum drawdown | 235.4 | 368.9 |
+| Total net over maximum drawdown | 0.84 | 0.21 |
+| Long trades | 23 at −2.005 | 30 at −1.818 |
+| Short trades | 84 at +2.908 | 96 at +1.362 |
+| Always short | 192 trades, +2.540 per trade | 239 trades, +2.358 per trade |
+| Validation, same model and thresholds | t = 0.39 (67 trades, +1.215) | t = −0.34 (91 trades, −0.902) |
+
+* The 25 trades that the causal engine adds lose 83.2 USD/oz in total (mean −3.33); 6 trades of the old set (+38.8) drop out because positions overlap differently, and the other 101 are identical. The old rows and the old skip rule left these trades out, which flattered the headline. This does not show that the strategy is bad; it shows that the +1.852 depended on an unrealistic filter. The conclusion "no demonstrated edge" stays and becomes weaker.
+* If validation alone chose among the 14 candidates again under the causal engine, it would pick M15/12 LightGBM (t = 0.24), a platform-dependent configuration. H1/24 LogReg is kept because it was fixed before the audit and re-selecting after seeing the test window is what the holdout protocol forbids. It is therefore not supported by validation under the corrected engine.
+* Walk-forward, `v2.1.1` engine: the layout of v2.1 (positive in 4 of 5 windows, +301.2) has folds 3 and 4 overlapping the validation window by 100% and 46.1%, so it is not independent of the selection. With folds inside the test window only, 2 of 5 are positive and the total is −17.8 USD/oz on 80 trades (`results/audit_walk_forward.csv`).
+* Other corrections: drawdown now includes the starting equity (no effect on the headline), the live executor closes by bar count instead of clock time, and an independent reference engine is checked against the backtest on 36,579 trades (`RESEARCH_LOG.md`, entries 12 and 13).
 
 ## What changed in v2.1
 
@@ -38,7 +61,7 @@ The data are one MetaTrader 5 export of 100,000 M5 bars (2025-07-08 to 2026-12-0
 
 For this configuration the transaction-cost drag is small relative to the gross figure, which is why net expectancy is positive; the uncertainty comes from the gross trading expectancy itself, whose interval includes zero. Across the grid the picture is the opposite: of the 16 ML configurations that produced test trades, 12 had a gross trading expectancy below the 0.288 average drag, and only 4 had a positive net trading expectancy (M15/6 LightGBM on 7 trades, H1/6 LogReg on 28, H1/12 LogReg on 75 and H1/24 LogReg on 107). On M5/12, the setup that produces the most trades, LightGBM has a gross trading expectancy of −0.112 on 262 trades, so the drag turns a slightly negative gross figure into −0.399 net.
 
-The H1/24 LogReg profit is concentrated in particular sessions: Asia 39 trades at +8.99 net, London 22 at +6.61, New York 44 at −6.47, Late (21–24 UTC) 2 at −6.73 (too few trades to interpret). Walk-forward results are positive in 4 of 5 windows (total +301.2 USD/oz), but window 4 contributes +85.1 from 9 trades and window 1 contributes +132.1.
+The H1/24 LogReg profit is concentrated in particular sessions: Asia 39 trades at +8.99 net, London 22 at +6.61, New York 44 at −6.47, Late (21–24 UTC) 2 at −6.73 (too few trades to interpret). Walk-forward results (`v2.1.1` engine, v2.1 layout) are positive in 4 of 5 windows (total +301.2 USD/oz), but window 4 contributes +85.1 from 9 trades and window 1 contributes +132.1; windows 3 and 4 overlap the validation window used for selection, so this is not an independent test (inside the test window only: 2 of 5 positive, −17.8 on 80 trades; see "Engine audit").
 
 ## Directional decomposition (H1/24 LogReg, test)
 
@@ -83,7 +106,7 @@ At H1/12 the v1 rule removes every New York row, which is consistent with 12-hou
 
 ## Tests
 
-The `pytest` suite (27 tests on Linux and Windows) checks the engine, the research-to-live signal pipeline, reproducibility, look-ahead leakage, the directional decomposition and the controlled experiment. These are unit tests on synthetic bars, with a stand-in model for the live pipeline. Two further tests use the MT5 export when it is present. No automated test connects to MetaTrader 5, so the dry-run above is the only contact with a real terminal, and `bot.py` order sending has not been exercised in this release.
+The `pytest` suite (96 tests on Linux; Windows runs are recorded in `RESEARCH_LOG.md`) checks the engine, an independent reference engine, the causal gap rule, the evaluator's integrity checks in a temporary Git repository, the research-to-live signal pipeline, reproducibility, look-ahead leakage, the directional decomposition and the controlled experiment. These are unit tests on synthetic bars, with a stand-in model for the live pipeline. Two further tests use the MT5 export when it is present. No automated test connects to MetaTrader 5, so the dry-run above is the only contact with a real terminal, and `bot.py` order sending has not been exercised in this release.
 
 ## Reproducibility
 
@@ -125,7 +148,8 @@ How much is the clock? Volatility AUC on the test set:
 ├── clean.py                    # cleaning, gap flags, shared resampling to M15/H1
 ├── features.py, labels.py      # features and ATR-barrier labels
 ├── ensemble.py, train.py       # deterministic LightGBM, 20-seed ensemble
-├── backtest.py                 # Bid/Ask trade simulation and metrics
+├── backtest.py                 # Bid/Ask trade simulation and metrics; causal=True is the v2.2 gap rule
+├── gap_guard.py                # entry guard that uses bars up to the signal bar only
 ├── signals.py                  # signal rules and the live bar pipeline
 ├── experiments.py              # grid, selection, permutation test, walk-forward, summary
 ├── seed_sweep.py               # per-seed LightGBM results
@@ -134,9 +158,13 @@ How much is the clock? Volatility AUC on the test set:
 ├── directional_decomposition.py
 ├── controlled_v1_v2.py
 ├── export_model.py             # model bundle for live checks
-├── evaluate_holdout.py         # lock, export, count and evaluate the pre-specified holdout
+├── evaluate_holdout.py         # rehearse, lock, export, count, stage1 and evaluate the holdout (v2)
+├── execution_log.py            # Stage 1 Demo execution log and its summary
+├── audit_v220.py, power_v2.py  # engine audit and sample size of the holdout
 ├── posthoc_risk_power.py       # post-hoc risk comparison and rough power calculation
-├── holdout/                    # frozen model, lock record, rehearsal and export log
+├── holdout/                    # withdrawn v2.1.2 lock, kept for the record (its model is reused)
+├── holdout_v2/                 # model, rehearsal.txt, lock.json; runtime/ is ignored by Git
+├── tests/                      # tests added in v2.2: reference engine, gap guard, permutation, execution log
 ├── live.py, bot.py, executor.py, risk.py, live_price.py, check_live_vs_backtest.py, dashboard.py
 ├── manifest.py, verify_golden.py
 ├── platform_check.py           # locates where LightGBM results diverge between two machines
@@ -144,7 +172,9 @@ How much is the clock? Volatility AUC on the test set:
 ├── results/                    # v2.1 tables and figures, manifest.json
 ├── results_v1/                 # v1 outputs; summary_v1.md is kept in its original Vietnamese
 ├── PLAN_v2.1.md, RESEARCH_LOG.md
-├── HOLDOUT_PROTOCOL.md, POSTHOC_RISK_POWER.md
+├── HOLDOUT_PROTOCOL_v2.md      # protocol in force only with tag v2.2.0
+├── HOLDOUT_PROTOCOL.md         # withdrawn (v2.1.2)
+├── POSTHOC_RISK_POWER.md, EXEC_SUMMARY.md
 └── requirements.txt
 ```
 
@@ -157,7 +187,7 @@ python -m venv venv
 venv\Scripts\activate            # Linux/macOS: source venv/bin/activate
 pip install -r requirements.txt
 set PYTHONUTF8=1
-python data.py                   # refuses to overwrite the export once the holdout is locked
+python data.py                   # refuses to overwrite the export once holdout_v2 is locked
 pytest -q
 python experiments.py
 python extra_analysis.py --horizons 6,12,24
@@ -165,6 +195,9 @@ python seed_sweep.py
 python engine_comparison.py
 python directional_decomposition.py
 python controlled_v1_v2.py
+python audit_v220.py             # v2.1.1 against causal engine, results/audit_*.csv
+python power_v2.py               # sample size of the holdout
+python evaluate_holdout.py rehearse --compare
 python export_model.py --tf H1 --horizon 24 --model LogReg
 python bot.py --max-bars 3       # dry run; add --send only on a Demo account
 ```
@@ -173,6 +206,7 @@ python bot.py --max-bars 3       # dry run; add --send only on a Demo account
 
 ### Evidence status
 
+* **The headline of `v2.1.1` came from an engine that looked past the entry.** Under the causal engine H1/24 LogReg earns +0.605 USD/oz on 126 trades (−4.419 to +5.575) and its validation t-statistic is −0.34, so it is not supported by validation under the corrected engine. Figures in the sections above are `v2.1.1` figures unless labelled otherwise. The live execution path has not been exercised against a MetaTrader 5 terminal in this release.
 * **The test window is contaminated.** It was examined in v1 and v2, and in exploratory runs made before `PLAN_v2.1.md` (LightGBM seeds 1–10 and 42, a trial Bid/Ask engine, a Long/Short split of H1/24 LogReg, and a v1/v2 gap-filter comparison). The directional decomposition was planned after its basic split had already been seen. The plan and the first 20-seed ensemble results were committed together in `dd49106`, so git history cannot show that the plan came first. v2.1 is a disciplined re-analysis and provides no new out-of-sample evidence.
 * **Selection is weak and multiple testing is only partly addressed.** The selected configuration had a validation t-statistic of 0.39. The choice changes with the execution model and with the minimum-trade threshold. The Bonferroni adjustment covers only the 14 candidates and does not account for earlier looks at the test window.
 
@@ -203,6 +237,7 @@ python bot.py --max-bars 3       # dry run; add --send only on a Demo account
 
 | A disciplined re-analysis of this dataset can claim | It cannot claim |
 | - | - |
+| The `v2.1.1` headline of +1.852 depended on a forward-looking gap filter; under the causal engine the same model earns +0.605 on 126 trades (−4.419 to +5.575). | That the corrected figure predicts future performance. |
 | The selected configuration has not demonstrated a net edge: its 95% interval (−3.001 to +6.550) includes zero, the permutation p-value is 0.200 and the Bonferroni-adjusted p-value is 1.0. | That no edge exists. |
 | The H1/24 LogReg figure of +1.852 is not distinguishable from what its long/short mix produces on the same entries (p = 0.441). Decision rule 4 is not met. | Timing skill, directional skill, or usefulness of the short bias in another regime. |
 | Selection is sensitive to the execution model, the minimum-trade rule and, for LightGBM, the seed. | That the selected configuration is stably the best. |
@@ -214,7 +249,7 @@ python bot.py --max-bars 3       # dry run; add --send only on a Demo account
 
 ## Future work / stricter protocol
 
-None of the steps below had been carried out when this list was written. `HOLDOUT_PROTOCOL.md`, locked with tag `v2.1.2`, specified steps 1 and 3 and parts of 2, 4 and 6; it has since been withdrawn (see "Pre-specified holdout" below). No holdout result exists.
+None of the steps below has produced a result. `HOLDOUT_PROTOCOL_v2.md` specifies steps 1, 3, 4 and 6 and part of 2; it takes effect only if the tag `v2.2.0` exists (see "Pre-specified holdout v2" below). The earlier `HOLDOUT_PROTOCOL.md` (tag `v2.1.2`) was withdrawn. No holdout result exists.
 
 1. **Lock an untouched holdout before any design or trial.** Use only data after 2026-12-03. Before any computation on it, commit and tag, separately from results, the code, features, labels, model, seeds, thresholds, cost assumptions, decision rules and end condition. Record a data hash on export and evaluate once. Any change after seeing the result requires a new holdout.
 2. **Control multiple testing across the entire research history.** Maintain a trial register covering v1, v2, exploratory runs and all later variants. Name one primary configuration and one primary hypothesis in advance and label everything else exploratory. Fix the correction method (for example Bonferroni over the registered family, or the Deflated Sharpe Ratio) and the claim thresholds before evaluation.
@@ -222,26 +257,31 @@ None of the steps below had been carried out when this list was written. `HOLDOU
 4. **Test across regimes.** Define rising, falling and sideways regimes in advance using only information available at the time, with a minimum trade count per regime. For each regime report the long/short split, always-long, always-short and the count-preserving direction permutation. A regime that does not occur in the holdout remains untested.
 5. **Test across data sources.** Apply the frozen model to a second broker's gold data and compare bars, spreads, signals and results. Same-date data from another broker tests source dependence only; it is not an independent sample of market conditions.
 6. **Collect forward execution data on an MT5 Demo account.** Log bar-close time, decision time, skip reasons, requested price, Bid and Ask at the decision, fill price, latency and realised spread, including rejected orders. Compare these with the per-bar spread and the 0.05 USD/oz slippage assumption. Demo fills may not represent real-account fills.
-7. **Remove known implementation dependencies before freezing.** Make gap handling identical in the backtest and the live path, using only information available at entry. Specify platform and feature precision for LightGBM in advance and verify cross-platform agreement.
+7. **Remove known implementation dependencies before freezing.** Make gap handling identical in the backtest and the live path, using only information available at entry (done in the backtest of v2.2.0 and tested without a terminal; not yet tested on one). Specify platform and feature precision for LightGBM in advance and verify cross-platform agreement.
 8. **Test a volatility or regime filter as a separate, pre-declared hypothesis.** Compare it with an `HourLookup` filter in the same role on the untouched holdout, requiring a net interval above zero and meeting the sample requirement in step 3.
 
-## Pre-specified holdout (withdrawn)
+## Pre-specified holdout v2 (prepared; takes effect only with tag `v2.2.0`)
 
-**The holdout locked with `v2.1.2` was withdrawn before its start time (2026-12-07 00:00 UTC) and never took effect.** The evaluator accepted a changed lock file, a flag let it report after frozen items had changed, the net-edge permutation test used gross results, and the gap rule used information from after entry (`RESEARCH_LOG.md`, entry 11). No holdout result was computed. The text and commands below describe the withdrawn design and are kept for the record; do not run them. A corrected engine and a replacement protocol are being prepared on branch `v2.2.0-dev`.
-
-The withdrawn design evaluated the frozen H1/24 LogReg configuration on data from the first Monday after the lock (`holdout/lock.json`). The smallest effect of interest is 3 USD/oz net per trade, which requires 554 completed trades (about 13 months at the earlier trade rate), with a calendar limit of 24 months. The decision rules are in `HOLDOUT_PROTOCOL.md`. Until the end condition is met, only the number of completed trades is checked.
+`HOLDOUT_PROTOCOL_v2.md` freezes the H1/24 LogReg configuration, the causal engine, one primary hypothesis (positive mean net result per trade) and the decision rules (Pass, Fail, Inconclusive). The smallest effect of interest is 3 USD/oz net per trade, which needs 720 completed trades (about 14 months at 50 trades a month) within a 24-month limit; a Stage 1 check of the first 60 Demo orders logs the realised spread, slippage and delay without showing any profit or loss. The protocol states that the configuration is not supported by validation under the corrected engine and that the expected outcome is Inconclusive or Fail. It is in force only after the Pre-Lock Gate (rehearsal identical on Linux and Windows, annotated tag whose message holds the SHA-256 of `holdout_v2/lock.json`, push at least 24 hours before the start). The evaluator exits with code 1 on any mismatch, has no override flag, writes its report once and keeps exports and logs outside the tagged tree (`holdout_v2/runtime/`, ignored by Git). No holdout result exists, and none can exist before the MSc applications close: this is a prepared protocol, not evidence.
 
 ```bash
-python evaluate_holdout.py export     # new dated export; do not run data.py during the holdout
-python evaluate_holdout.py count      # completed trades only
-python evaluate_holdout.py evaluate   # refuses until the end condition is met
+python evaluate_holdout.py rehearse --compare   # reproduce the committed audit on this computer
+python evaluate_holdout.py lock                 # once, after the rehearsal; then commit holdout_v2/ and tag
+python evaluate_holdout.py export               # new dated export (Windows + MT5, market data only)
+python evaluate_holdout.py count                # completed trades only
+python evaluate_holdout.py stage1               # spread, slippage and delay of the first 60 Demo orders
+python evaluate_holdout.py evaluate             # from `git checkout v2.2.0`; refuses until the end condition is met
 ```
+
+**Withdrawn:** the holdout locked with `v2.1.2` (start 2026-12-07 00:00 UTC) never took effect. The evaluator accepted a changed lock file, a flag let it report after frozen items had changed, the net-edge permutation test used gross results, and the gap rule used information from after entry (`RESEARCH_LOG.md`, entry 11). No result was computed on it. `holdout/` and `HOLDOUT_PROTOCOL.md` are kept for the record; do not run them. Its model file is reused unchanged by the new protocol.
 
 ## Use of AI tools
 
 The research question was formed by the repository author together with Gemini (Google), starting from the author's own question whether machine learning can help a trader decide better. The author set the goals and decision criteria in `PLAN_v2.1.md` (net expectancy after Bid/Ask spread and slippage, block-bootstrap intervals, permutation tests, seed sensitivity and a minimum number of trades) and approved the plan; AI tools, including Claude, helped to draft and structure the document and to critique it. The author ran all Windows and MetaTrader 5 checks and noticed that LightGBM results on Windows differed from those on Linux. Claude (Anthropic) wrote `platform_check.py` and the diagnosis that traced the difference to last-bit floating-point differences in the features, including the refit on Linux with features exported from Windows. Claude also implemented much of the v2.1 code, including the Bid/Ask engine, the engine-comparison, decomposition and gap-filter experiments and their tests, and assisted with refactoring, Linux sandbox verification and documentation drafts, recorded via `Co-Authored-By` trailers on commits from `dd49106` onward. The author reviewed and edited the documentation, cross-checked it against Gemini and GPT, and takes responsibility for the reported conclusions. Steps 0 and 1 were committed together in `dd49106`, whose message says "pre-register", so git history cannot show that the plan preceded the first seed results; this repository therefore calls it an analysis plan, not a pre-registration.
 
 For `v2.1.2`, Claude wrote the post-hoc risk and power analysis, drafted `HOLDOUT_PROTOCOL.md` and the accompanying documentation, and wrote `evaluate_holdout.py`, its tests and the overwrite guard in `data.py`. Claude also proposed the options for the effect size, the calendar limit and gap handling, and the regime cut-offs. The author chose an effect size of 3 USD/oz and wrote the reason for it, set the 24-month limit, kept the existing gap rule and approved the regime definition.
+
+For `v2.2.0`, Claude found and quantified the forward-looking gap rule, wrote `gap_guard.py`, the causal engine option, the independent reference engine, `audit_v220.py`, the hardened `evaluate_holdout.py`, `execution_log.py`, `power_v2.py`, the tests and the drafts of `HOLDOUT_PROTOCOL_v2.md`, `EXEC_SUMMARY.md` and the log entries. The author decided to withdraw the `v2.1.2` holdout, to use no entry guard (`lookback` 0) as the primary rule, to keep 3 USD/oz and set 720 trades, to keep the model although validation no longer supports it, and added three requirements: finalise the rehearsal before the lock, keep monthly exports out of the tagged tree, and log the realised spread and slippage in Stage 1. The author applied every change on Windows and ran the checks there.
 
 ## References
 
