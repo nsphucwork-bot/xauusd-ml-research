@@ -1,0 +1,20 @@
+Run: 2026-12-04 17:00:56 UTC | Python 3.13.18 | linux
+OK   v2.1.1 engine: trades: 107 (committed 107)
+OK   v2.1.1 engine: net per trade: 1.852 (committed 1.852)
+OK   v2.1.1 engine: net CI: [-3.0007, 6.5498] (committed [-3.0007, 6.5498])
+OK   causal engine: trades: 126 (committed 126)
+OK   causal engine: net per trade: 0.6046 (committed 0.6046)
+OK   causal engine: total net: 76.1838 (committed 76.1838)
+OK   causal engine: net CI: [-4.4195, 5.5753] (committed [-4.4195, 5.5753])
+OK   causal engine: max drawdown: 368.8911 (committed 368.8911)
+OK   causal engine: long trades: 30 (committed 30)
+OK   causal engine: short trades: 96 (committed 96)
+OK   causal engine: always long total: -646.448 (committed -646.448)
+OK   causal engine: always short total: 563.6273 (committed 563.6273)
+Trades digest (SHA-256 of the rounded causal trade list): 84f38eb7bf5a17a129e99b3cd44d0a6f8219bd62ee074d91201683e54c469e3b
+Net permutation p 0.3566 | count-preserving p 0.5145 | largest regime share 0.90
+State this window would receive if it were a holdout (illustration only): Inconclusive
+Trades held across a break: 8 | signals before a break not filled: 21
+Data SHA-256 26443f5190fc33723d237e0eec55e7c3e5f2dfcaebe8c86e58a74b2dae009b5c
+Code digest: 604f4980007ac69537e983129eef809a200e77fa67a914bd76645ad6aac2335c
+Rehearsal passed: 12 of 12 checks reproduce the committed results.
